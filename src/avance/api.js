@@ -20,6 +20,12 @@ export function errorLegible(e) {
 const sel = async q => { const { data, error } = await q; if (error) throw error; return data || [] }
 
 export const listarOts = () => sel(av().from('ots').select('*').order('creado_en', { ascending: false }))
+// Lista de todas las OT visibles con lo justo para la tarjeta (E1): procesos, hitos del plazo, pendientes y último parte.
+export async function listaOts() {
+  const { data, error } = await av().rpc('lista_ots')
+  if (error) throw error
+  return Array.isArray(data) ? data : []
+}
 
 export async function cargarOT(id) {
   const [ots, procesos, partidas, libro, aprobaciones, partes, documentos, alertas, miembros, liberaciones, edp, registros, propuestas] = await Promise.all([
@@ -37,7 +43,8 @@ export async function cargarOT(id) {
     sel(av().from('registros').select('*').eq('ot_id', id).order('fecha', { ascending: false }).limit(200)),
     sel(av().from('propuestas').select('*').eq('ot_id', id).eq('estado', 'pend').order('creado_en', { ascending: false }).limit(200)).catch(() => []),
   ])
-  return { ot: ots[0] || null, procesos, partidas, libro, aprobaciones, partes, documentos, alertas, miembros, liberaciones, edp, registros, propuestas }
+  const invitaciones = await sel(av().from('invitaciones').select('*').eq('ot_id', id).order('creado_en', { ascending: false })).catch(() => [])
+  return { ot: ots[0] || null, procesos, partidas, libro, aprobaciones, partes, documentos, alertas, miembros, liberaciones, edp, registros, propuestas, invitaciones }
 }
 
 export async function crearOT(datos) {
@@ -55,6 +62,8 @@ export const guardarPartida = (id, cambios) => upd('partidas', id, cambios)
 // El disparador de la base valida el parte (cantidad > 0, no pasar del total,
 // no superar al predecesor) y actualiza el avance del proceso.
 export const registrarParte = parte => ins('partes_diarios', parte)
+// Al borrar, el disparador de la base descuenta el avance y deja un registro con quién, cuándo y el valor anterior (R7).
+export const eliminarParte = async id => { const { error } = await av().from('partes_diarios').delete().eq('id', id); if (error) throw error }
 export async function registrarEvento(ev, aprobacion) {
   const fila = await ins('libro_obra', ev)
   if (aprobacion) await ins('aprobaciones', { evento_id: fila.id, clase: aprobacion.clase || 'Aprobación', vence: aprobacion.vence || null })
@@ -104,6 +113,9 @@ export async function invitarCliente(body) {
   if (!data || data.ok === false) throw new Error((data && data.error) || 'La función no respondió')
   return data
 }
+// Invitación por enlace (E3): la abre el cliente SIN sesión; la función valida el token y crea su acceso.
+export const verInvitacion = token => invitarCliente({ accion: 'ver', token })
+export const aceptarInvitacion = (token, password, nombre) => invitarCliente({ accion: 'aceptar', token, password, nombre })
 export async function claveCambiada() { const { error } = await av().rpc('clave_cambiada'); if (error) throw error }
 export const miMembresia = async () => { const u = await usuarioActual(); if (!u) return []; return sel(av().from('miembros').select('*').eq('user_id', u.id)) }
 

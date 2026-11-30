@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, lazy, Suspense } from 'react'
 import { supabase } from './supabase.js'
 import Login from './Login.jsx'
+const AceptarInvitacion = lazy(() => import('./avance/AceptarInvitacion.jsx'))
 import Dashboard from './Dashboard.jsx'
 import SubcontratoApp from './SubcontratoApp.jsx'
 import TallerExternoApp from './TallerExternoApp.jsx'
@@ -59,6 +60,7 @@ export default function App() {
   // Cuentas creadas desde «Usuarios y permisos» nacen con una clave inicial y
   // user_metadata.debe_cambiar_clave = true: antes de ver nada deben fijar la suya.
   const [claveLista, setClaveLista] = useState(false)
+  const [invitacionToken, setInvitacionToken] = useState(() => { try { return new URLSearchParams(window.location.search).get('invitacion') || '' } catch (e) { return '' } })
   const [hayVersionNueva, setHayVersionNueva] = useState(false)
 
   // Cuando se publica un arreglo, las pestanas ya abiertas siguen corriendo
@@ -106,7 +108,7 @@ export default function App() {
     let vivo = true
     supabase
       .from('perfiles')
-      .select('id, nombre, rol, areas, tipo, modulos, sin_valores, proyectos_ids, ocultar_inventario')
+      .select('id, nombre, rol, areas, tipo, modulos, sin_valores, proyectos_ids, ocultar_inventario, avance_admin')
       .eq('id', session.user.id)
       .single()
       .then(({ data, error }) => {
@@ -190,6 +192,8 @@ export default function App() {
   if (cargando) return <Pantalla msg="Cargando…" />
   if (recovery && session) return <NuevaClave onListo={() => setRecovery(false)} />
   if (session && !claveLista && session.user && session.user.user_metadata && session.user.user_metadata.debe_cambiar_clave === true) return <NuevaClave primerIngreso onListo={() => setClaveLista(true)} />
+  // Invitación al portal de obra (E3): el cliente abre el enlace sin sesión y crea su contraseña.
+  if (!session && invitacionToken) return <Suspense fallback={<Pantalla msg="Cargando…" />}><AceptarInvitacion token={invitacionToken} onListo={() => { setInvitacionToken(''); try { window.history.replaceState(null, '', window.location.pathname) } catch (e) {} }} /></Suspense>
   if (!session) return <Login />
   if (errorPerfil) return (
     <Pantalla

@@ -4,8 +4,8 @@
 // ============================================================
 // Cierra la regla de avisos del paquete de Gerencia: rechazo o comentario
 // del cliente → alerta + correo inmediato; aprobación → solo alerta; plazo de
-// respuesta vencido → una alerta por día. Esta función:
-//   1) crea la alerta diaria por cada aprobación pendiente ya vencida,
+// respuesta vencido → UNA alerta por aprobación que actualiza sus días (R5). Esta función:
+//   1) crea o actualiza la alerta de cada aprobación pendiente ya vencida,
 //   2) manda por correo (Resend, mismos secretos que enviar-alertas-vencimiento)
 //      las alertas de nivel crítico o aviso que aún no se enviaron, agrupadas
 //      por OT, y las marca como enviadas.
@@ -42,8 +42,9 @@ async function autorizar(req: Request): Promise<{ ok: true; quien: string } | { 
   const u = await fetch(url() + "/auth/v1/user", { headers: { Authorization: auth, apikey: (Deno.env.get("SUPABASE_ANON_KEY") || "").trim() } });
   if (!u.ok) return { ok: false, error: "Tu sesión no es válida o venció." };
   const uid = String((await u.json())?.id || "");
-  const m = await get(`miembros?select=rol&user_id=eq.${uid}&rol=in.(admin,operador)&limit=1`);
-  if (!m.length) return { ok: false, error: "Solo el equipo interno puede enviar avisos." };
+  // Cualquier miembro (también el cliente, justo después de responder una aprobación: R6 exige correo inmediato).
+  const m = await get(`miembros?select=rol&user_id=eq.${uid}&limit=1`);
+  if (!m.length) return { ok: false, error: "Solo los usuarios del módulo pueden disparar los avisos." };
   return { ok: true, quien: uid };
 }
 
@@ -55,15 +56,23 @@ Deno.serve(async (req) => {
     if (!acceso.ok) return json({ ok: false, error: acceso.error });
     const hoy = hoyChile();
 
-    // 1) Alertas diarias por aprobaciones vencidas
+    // 1) Aprobaciones vencidas: UNA alerta por aprobación (clave 'venc:<id>') que actualiza su contador de días (R5), nunca una nueva por día.
     const vencidas = await get(`aprobaciones?select=id,clase,vence,libro_obra!inner(ot_id,titulo)&estado=eq.pend&vence=lt.${hoy}`);
-    let creadas = 0;
+    let creadas = 0, actualizadas = 0;
     for (const a of vencidas) {
       const dias = Math.round((new Date(hoy).getTime() - new Date(a.vence).getTime()) / 864e5);
       const titulo = `Respuesta del cliente vencida: ${a.libro_obra.titulo} (${dias} día${dias === 1 ? "" : "s"} de atraso)`;
-      const ya = await get(`alertas?select=id&ot_id=eq.${a.libro_obra.ot_id}&titulo=eq.${encodeURIComponent(titulo)}&creado_en=gte.${hoy}T00:00:00Z&limit=1`);
-      if (ya.length) continue;
-      await post("alertas", { ot_id: a.libro_obra.ot_id, titulo, cuerpo: `${a.clase} · plazo de respuesta ${fmtF(a.vence)}. Los días se suman a «espera del cliente».`, nivel: "aviso" });
+      const cuerpo = `${a.clase} · plazo de respuesta ${fmtF(a.vence)}. Los días se suman a «espera del cliente».`;
+      const clave = "venc:" + a.id;
+      let ya = await get(`alertas?select=id,titulo&ot_id=eq.${a.libro_obra.ot_id}&clave=eq.${encodeURIComponent(clave)}&limit=1`);
+      // Alertas antiguas sin clave (de antes de este cambio): se adopta la más reciente del mismo hecho.
+      if (!ya.length) ya = await get(`alertas?select=id,titulo&ot_id=eq.${a.libro_obra.ot_id}&clave=is.null&titulo=like.${encodeURIComponent("Respuesta del cliente vencida: " + a.libro_obra.titulo + "%")}&order=creado_en.desc&limit=1`);
+      if (ya.length) {
+        if (ya[0].titulo !== titulo) { await patch(`alertas?id=eq.${ya[0].id}`, { titulo, cuerpo, clave, actualizado_en: new Date().toISOString(), leida: false }); actualizadas++; }
+        else if (!ya[0].clave) await patch(`alertas?id=eq.${ya[0].id}`, { clave });
+        continue;
+      }
+      await post("alertas", { ot_id: a.libro_obra.ot_id, titulo, cuerpo, nivel: "aviso", clave });
       creadas++;
     }
 
@@ -93,7 +102,7 @@ Deno.serve(async (req) => {
         correos++; enviadas += mias.length;
       }
     }
-    return json({ ok: errores.length === 0, creadas, correos, enviadas, sin_correo: info.length, errores, quien: acceso.quien });
+    return json({ ok: errores.length === 0, creadas, actualizadas, correos, enviadas, sin_correo: info.length, errores, quien: acceso.quien });
   } catch (err) {
     console.error("avance-alertas-correo error:", err);
     return json({ ok: false, error: String((err as Error)?.message || err) });

@@ -1,19 +1,18 @@
-// Módulo Avance de Obra + Portal Cliente · vista interna (fase 1).
-// Diseño elegido por Fernanda (maqueta C, 2026-11-16): a la izquierda lo
-// interno que ella edita; a la derecha, en vivo, lo que ve el cliente. El
-// estilo (tabs numerados, cadena de procesos con «estanques» y luces
-// INT/EXT, interruptor INTERNA/CLIENTE) viene del prototipo de Gerencia de
-// Proyectos, llevado a la paleta clara y la tipografía del ERP.
+// Módulo Avance de Obra + Portal Cliente · vista interna.
+// Conformidad con la maqueta de Gerencia de Proyectos (documento del
+// 2026-11-30): al abrir se ve la LISTA de todas las OT (E1); dentro de una OT
+// el botón «Compartir con el cliente» está a la vista (E3) y las vistas
+// siguen el orden de la maqueta (Comando · Modelo 3D · Procesos · EDP · Libro
+// · Documentos y calidad · Registros · Carga · Configuración; Propuestas al
+// final porque la maqueta no la tenía y producción sí).
 //
 // Reglas de arquitectura: nada de app_state ni sync.js (tablas propias en el
 // esquema `avance`, ver api.js); todo cálculo sale de calc.js; se carga
-// perezosamente desde Dashboard.jsx. La lectura de Drive y correo
-// («Actualizar proyecto») y el acceso real del cliente llegan en las fases
-// 2 y 3: aquí quedan señalados, no simulados.
+// perezosamente desde Dashboard.jsx.
 import React, { useState, useEffect, useMemo, useCallback, lazy, Suspense } from 'react'
-import { Bell, Plus, RefreshCw, Eye, Columns2, PanelLeft, Upload, MessageSquare } from 'lucide-react'
+import { Bell, Plus, RefreshCw, Eye, Columns2, PanelLeft, Upload, MessageSquare, Share2, ArrowLeft, Search, FileText, Copy, Mail, Link2 } from 'lucide-react'
 import * as api from './api.js'
-import { resumenOT, fmtPct, fmtCLP, fmtMM, fmtFecha, hoyISO, sumarDias, dias, planGlobal, PLANTILLA_PROCESOS, PARTIDAS, PARTIDAS_NOMBRE } from './calc.js'
+import { resumenOT, fmtPct, fmtCLP, fmtMM, fmtFecha, hoyISO, sumarDias, dias, planGlobal, avancePorZona, PLANTILLA_PROCESOS, PARTIDAS, PARTIDAS_NOMBRE } from './calc.js'
 import { S, Card, Eyebrow, Pill, Btn, inp, Campo, Nota, Aviso, Switch, Luz, Estanque, Barras, Dona, Curva, Kpi, TabsNum, colorProceso, COLOR_PARTIDA } from './ui.jsx'
 import VistaCliente from './VistaCliente.jsx'
 import { PanelProcesos, PanelEDP, PanelLibro, PanelDocumentos, PanelRegistros, PanelCarga, PanelPropuestas } from './AvancePaneles.jsx'
@@ -21,20 +20,22 @@ import { informeAvance, informeEDP } from './informes.js'
 import ChatMaestro from './ChatMaestro.jsx'
 // Three.js solo se descarga al abrir la pestaña 3D.
 const Modelo3D = lazy(() => import('./Modelo3D.jsx'))
-import { FileText } from 'lucide-react'
 
-const TABS = [{ id: 'comando', t: 'Comando' }, { id: 'propuestas', t: 'Propuestas' }, { id: 'procesos', t: 'Procesos y liberaciones' }, { id: 'edp', t: 'EDP' }, { id: 'libro', t: 'Libro de obra' }, { id: 'docs', t: 'Documentos' }, { id: 'registros', t: 'Registros' }, { id: 'modelo', t: 'Modelo 3D' }, { id: 'carga', t: 'Carga de avance' }, { id: 'config', t: 'Configuración' }]
+// Orden de la maqueta; Propuestas (solo producción) va al final para no mover la numeración 01-09.
+const TABS = [{ id: 'comando', t: 'Comando' }, { id: 'modelo', t: 'Modelo 3D' }, { id: 'procesos', t: 'Procesos y liberaciones' }, { id: 'edp', t: 'EDP' }, { id: 'libro', t: 'Libro de obra' }, { id: 'docs', t: 'Documentos y calidad' }, { id: 'registros', t: 'Registros' }, { id: 'carga', t: 'Carga de avance' }, { id: 'config', t: 'Configuración' }, { id: 'propuestas', t: 'Propuestas' }]
 const num = v => { const n = Number(String(v ?? '').replace(/\./g, '').replace(',', '.')); return Number.isFinite(n) ? n : 0 }
+const ENTRADA = 'https://app.sereinspa.com'
 
 export default function AvanceModule({ ots: otsERP = [], email }) {
   const [lista, setLista] = useState([])
-  const [otId, setOtId] = useState(() => { try { return sessionStorage.getItem('serein_avance_ot') || '' } catch (e) { return '' } })
+  const [otId, setOtId] = useState('') // '' = lista de OT (E1: nunca una OT preseleccionada)
   const [datos, setDatos] = useState(null)
   const [cargando, setCargando] = useState(true)
   const [error, setError] = useState('')
   const [tab, setTab] = useState('comando')
-  const [vista, setVista] = useState('ambas') // 'ambas' | 'interna' | 'cliente'
+  const [vista, setVista] = useState('interna') // 'interna' | 'ambas' | 'cliente'
   const [wizard, setWizard] = useState(false)
+  const [compartir, setCompartir] = useState(false)
   const [userId, setUserId] = useState(null)
   const [ultima, setUltima] = useState(null)
   const [actualizando, setActualizando] = useState(false)
@@ -43,14 +44,14 @@ export default function AvanceModule({ ots: otsERP = [], email }) {
 
   useEffect(() => { api.usuarioActual().then(u => setUserId(u?.id || null)) }, [])
   const cargarLista = useCallback(async () => {
-    try { const rows = await api.listarOts(); setLista(rows); setError(''); return rows } catch (e) { setError(api.errorLegible(e)); return [] } finally { setCargando(false) }
+    try { const rows = await api.listaOts(); setLista(rows); setError(''); return rows } catch (e) { setError(api.errorLegible(e)); return [] } finally { setCargando(false) }
   }, [])
-  useEffect(() => { cargarLista().then(rows => { if (rows.length && !rows.some(o => o.id === otId)) setOtId(rows[0].id) }) }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { cargarLista() }, []) // eslint-disable-line react-hooks/exhaustive-deps
   const recargar = useCallback(() => {
     if (!otId) { setDatos(null); return }
     api.cargarOT(otId).then(d => { setDatos(d); setUltima(new Date()); setError('') }).catch(e => setError(api.errorLegible(e)))
   }, [otId])
-  useEffect(() => { recargar(); try { sessionStorage.setItem('serein_avance_ot', otId || '') } catch (e) {} }, [otId, recargar])
+  useEffect(() => { recargar(); if (!otId) cargarLista() }, [otId, recargar]) // eslint-disable-line react-hooks/exhaustive-deps
   // Refresco de respaldo cada 60 s + tiempo real: cualquier cambio en las tablas de la OT recarga (con un pequeño retardo para agrupar ráfagas).
   useEffect(() => { const id = setInterval(recargar, 60000); return () => clearInterval(id) }, [recargar])
   useEffect(() => {
@@ -59,6 +60,8 @@ export default function AvanceModule({ ots: otsERP = [], email }) {
     const parar = api.escucharOT(otId, () => { clearTimeout(t); t = setTimeout(recargar, 700) })
     return () => { clearTimeout(t); parar() }
   }, [otId, recargar])
+  const abrir = id => { setOtId(id); setTab('comando'); setUltimoResultado(null); setChat(false); setCompartir(false) }
+  const volver = () => { setOtId(''); setChat(false); setCompartir(false) }
   const actualizarProyecto = async () => {
     if (!otId || actualizando) return
     setActualizando(true); setUltimoResultado(null)
@@ -78,16 +81,33 @@ export default function AvanceModule({ ots: otsERP = [], email }) {
   const nPropuestas = (datos?.propuestas || []).length
   const tabs = TABS.map(t => ({ ...t, n: t.id === 'libro' ? pendientesCliente : t.id === 'propuestas' ? nPropuestas : 0 }))
 
+  if (cargando) return <div style={{ padding: 28, color: S.textFaint, fontSize: 13 }}>Cargando módulo de avance…</div>
+
+  // ---------- Lista de todas las OT (E1) ----------
+  if (!otId) {
+    return (
+      <div style={{ padding: '18px 22px 40px', fontFamily: S.fontBody, color: S.text }}>
+        <style>{'@keyframes girar{to{transform:rotate(360deg)}}'}</style>
+        <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap' }}>
+          <div><Eyebrow>SEREIN · Control de obra</Eyebrow><div style={{ fontFamily: S.fontDisplay, fontWeight: 800, fontSize: 22, marginTop: 2 }}>Proyectos en avance</div></div>
+          <Btn tipo="p" onClick={() => setWizard(true)}><Plus size={13} /> Nueva OT</Btn>
+        </div>
+        {error && <div style={{ marginTop: 12 }}><Aviso>{error}</Aviso></div>}
+        <ListaOTs lista={lista} onAbrir={abrir} onNueva={() => setWizard(true)} />
+        {wizard && <NuevaOT otsERP={otsERP} onCerrar={() => setWizard(false)} onCreada={async id => { setWizard(false); await cargarLista(); abrir(id); setTab('config') }} />}
+      </div>
+    )
+  }
+
+  // ---------- Una OT ----------
   const cabecera = (
     <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap' }}>
       <div style={{ minWidth: 0 }}>
-        <Eyebrow>SEREIN · Control de obra</Eyebrow>
+        <button onClick={volver} style={{ border: 0, background: 'none', padding: 0, color: S.textSoft, fontSize: 12, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 5, fontFamily: S.fontBody }}><ArrowLeft size={13} /> Todas las OT</button>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 4, flexWrap: 'wrap' }}>
-          <select value={otId} onChange={e => setOtId(e.target.value)} style={{ ...inp, width: 'auto', minWidth: 300, fontFamily: S.fontDisplay, fontWeight: 800, fontSize: 18, border: '1px solid ' + S.orange, background: S.orangeSoft, color: S.text, padding: '6px 10px' }}>
-            {lista.length === 0 && <option value="">Sin proyectos todavía</option>}
-            {lista.map(o => <option key={o.id} value={o.id}>{o.codigo} · {o.nombre}</option>)}
-          </select>
+          <div style={{ fontFamily: S.fontDisplay, fontWeight: 800, fontSize: 20, lineHeight: 1.1 }}><span style={{ color: S.orange }}>{datos?.ot?.codigo}</span> · {datos?.ot?.nombre}</div>
           {datos?.ot && (datos.ot.portal_publicado ? <Pill tono="verde">portal publicado</Pill> : <Pill tono="gris">portal sin publicar</Pill>)}
+          {datos?.ot?.terminada && <Pill tono="azul">terminada</Pill>}
         </div>
         {datos?.ot && res && (
           <div style={{ color: S.textSoft, fontSize: 12.5, marginTop: 6 }}>
@@ -98,15 +118,15 @@ export default function AvanceModule({ ots: otsERP = [], email }) {
       </div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'flex-end' }}>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+          <Btn tipo="g" disabled={!datos?.ot} onClick={() => setCompartir(true)} title="Invita al cliente por correo o copia el enlace a su portal"><Share2 size={13} /> Compartir con el cliente</Btn>
           <Btn tipo="p" title="Relee la carpeta de Drive y los correos del cliente y deja propuestas para que confirmes" disabled={!datos?.ot || actualizando} onClick={actualizarProyecto}><RefreshCw size={13} style={actualizando ? { animation: 'girar 1s linear infinite' } : null} /> {actualizando ? 'Leyendo Drive y correos…' : 'Actualizar proyecto'}</Btn>
           <Btn disabled={!datos?.ot} onClick={() => datos?.ot && res && informeAvance({ datos, res, version: 'interna' })} title="Informe de avance en PDF (versión interna)"><FileText size={13} /> Informe</Btn>
           <Btn disabled={!datos?.ot} onClick={() => datos?.ot && res && informeAvance({ datos, res, version: 'cliente' })} title="Informe de avance en PDF tal como lo ve el cliente"><FileText size={13} /> Informe cliente</Btn>
           <Btn onClick={() => setTab('carga')}><Upload size={13} /> Cargar avance</Btn>
           <Btn tipo={chat ? 'p' : undefined} disabled={!datos?.ot} onClick={() => setChat(v => !v)} title="Pregunta en lenguaje natural sobre la OT; los cambios que pidas quedan como propuestas"><MessageSquare size={13} /> Chat</Btn>
           <Btn onClick={() => setTab('libro')} style={{ position: 'relative' }}><Bell size={13} /> Alertas{alertasNoLeidas > 0 && <span style={{ background: S.red, color: '#fff', borderRadius: 10, fontSize: 10.5, padding: '0 6px', marginLeft: 2 }}>{alertasNoLeidas}</span>}</Btn>
-          <Btn tipo="g" onClick={() => setWizard(true)}><Plus size={13} /> Nueva OT</Btn>
         </div>
-        <div style={{ display: 'inline-flex', border: '1px solid ' + S.line, borderRadius: 8, overflow: 'hidden', background: '#fff' }}>
+        <div style={{ display: 'inline-flex', border: '1px solid ' + S.line, borderRadius: 8, overflow: 'hidden', background: S.paper }}>
           {[['interna', 'Interna', PanelLeft], ['ambas', 'Lado a lado', Columns2], ['cliente', 'Cliente', Eye]].map(([v, t, I]) => (
             <button key={v} onClick={() => setVista(v)} style={{ border: 0, padding: '6px 12px', fontSize: 11.5, fontWeight: 700, letterSpacing: '.05em', textTransform: 'uppercase', fontFamily: S.fontDisplay, display: 'flex', gap: 6, alignItems: 'center', cursor: 'pointer', background: vista === v ? S.orange : 'transparent', color: vista === v ? '#fff' : S.textSoft }}><I size={12} /> {t}</button>
           ))}
@@ -115,19 +135,12 @@ export default function AvanceModule({ ots: otsERP = [], email }) {
     </div>
   )
 
-  if (cargando) return <div style={{ padding: 28, color: S.textFaint, fontSize: 13 }}>Cargando módulo de avance…</div>
   return (
     <div style={{ padding: '18px 22px 40px', fontFamily: S.fontBody, color: S.text }}>
       {cabecera}
       <style>{'@keyframes girar{to{transform:rotate(360deg)}}'}</style>
       {error && <div style={{ marginTop: 12 }}><Aviso>{error}</Aviso></div>}
       {ultimoResultado && tab !== 'propuestas' && <div style={{ marginTop: 12 }}><Aviso tono={ultimoResultado.ok ? 'verde' : 'rojo'}>{ultimoResultado.texto}</Aviso></div>}
-      {!error && lista.length === 0 && (
-        <Card style={{ marginTop: 16 }}><div style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
-          <div style={{ flex: 1, minWidth: 260 }}><div style={{ fontFamily: S.fontDisplay, fontWeight: 800, fontSize: 16 }}>Todavía no hay proyectos en el módulo de avance</div><Nota style={{ marginTop: 4 }}>Crea la primera OT con el asistente: en 4 pasos defines el contrato, la carpeta de Drive y los correos del cliente. Los procesos se crean con la plantilla de Gerencia y después los ajustas.</Nota></div>
-          <Btn tipo="p" onClick={() => setWizard(true)}><Plus size={13} /> Nueva OT</Btn>
-        </div></Card>
-      )}
       {datos?.ot && res && (
         <>
           <div style={{ marginTop: 14 }}><TabsNum tabs={tabs} sel={tab} onSel={setTab} /></div>
@@ -144,7 +157,7 @@ export default function AvanceModule({ ots: otsERP = [], email }) {
                 {tab === 'registros' && <PanelRegistros datos={datos} />}
                 {tab === 'modelo' && <Suspense fallback={<Nota>Cargando el modelo 3D…</Nota>}><Modelo3D datos={datos} res={res} geometria={datos.ot.geometria} onCambio={recargar} onGuardarGeometria={async g => { try { await api.actualizarOT(datos.ot.id, { geometria: g }); recargar() } catch (e) { setError(api.errorLegible(e)) } }} /></Suspense>}
                 {tab === 'carga' && <PanelCarga datos={datos} res={res} recargar={recargar} userId={userId} />}
-                {tab === 'config' && <PanelConfig datos={datos} res={res} recargar={recargar} otsERP={otsERP} />}
+                {tab === 'config' && <PanelConfig datos={datos} res={res} recargar={recargar} otsERP={otsERP} onCompartir={() => setCompartir(true)} />}
               </div>
             )}
             {vista !== 'interna' && (
@@ -158,7 +171,81 @@ export default function AvanceModule({ ots: otsERP = [], email }) {
         </>
       )}
       {chat && datos?.ot && <ChatMaestro otId={datos.ot.id} otCodigo={datos.ot.codigo} resumen={res} onCerrar={() => setChat(false)} onPropuestas={() => { recargar(); setTab('propuestas') }} />}
-      {wizard && <NuevaOT otsERP={otsERP} onCerrar={() => setWizard(false)} onCreada={async id => { setWizard(false); await cargarLista(); setOtId(id); setTab('config') }} />}
+      {compartir && datos?.ot && res && <CompartirCliente datos={datos} res={res} recargar={recargar} onCerrar={() => setCompartir(false)} />}
+    </div>
+  )
+}
+
+/* ---------------- Lista de OT (E1) ---------------- */
+function ListaOTs({ lista, onAbrir, onNueva }) {
+  const [q, setQ] = useState('')
+  const [filtro, setFiltro] = useState('curso') // curso | todas | terminadas | publicado
+  const hoy = hoyISO()
+  const filas = useMemo(() => lista.map(x => {
+    let r = null
+    try { r = resumenOT({ ot: x.ot, procesos: x.procesos || [], partidas: [], libro: x.libro || [], aprobaciones: [], partes: [] }, hoy) } catch (e) { r = null }
+    return { ...x, r }
+  }), [lista, hoy])
+  const texto = q.trim().toLowerCase()
+  const visibles = filas.filter(x => {
+    if (filtro === 'curso' && x.ot.terminada) return false
+    if (filtro === 'terminadas' && !x.ot.terminada) return false
+    if (filtro === 'publicado' && !x.ot.portal_publicado) return false
+    if (!texto) return true
+    return [x.ot.codigo, x.ot.nombre, x.ot.cliente].some(v => String(v || '').toLowerCase().includes(texto))
+  })
+  const F = ({ k, t }) => <button onClick={() => setFiltro(k)} style={{ border: '1px solid ' + (filtro === k ? S.orange : S.line), background: filtro === k ? S.orangeSoft : S.paper, color: filtro === k ? S.orangeDark : S.textSoft, borderRadius: 20, padding: '4px 11px', fontSize: 11.5, fontWeight: 600, cursor: 'pointer', fontFamily: S.fontBody }}>{t}</button>
+  return (
+    <div style={{ marginTop: 14 }}>
+      <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+        <div style={{ position: 'relative', flex: '1 1 260px', maxWidth: 420 }}>
+          <Search size={14} style={{ position: 'absolute', left: 10, top: 10, color: S.textFaint }} />
+          <input value={q} onChange={e => setQ(e.target.value)} placeholder="Buscar por código, nombre o cliente" style={{ ...inp, paddingLeft: 30 }} />
+        </div>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}><F k="curso" t="En curso" /><F k="publicado" t="Portal publicado" /><F k="terminadas" t="Terminadas" /><F k="todas" t="Todas" /></div>
+        <Nota style={{ marginLeft: 'auto' }}>{visibles.length} de {lista.length} OT</Nota>
+      </div>
+      {lista.length === 0 && (
+        <Card style={{ marginTop: 16 }}><div style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
+          <div style={{ flex: 1, minWidth: 260 }}><div style={{ fontFamily: S.fontDisplay, fontWeight: 800, fontSize: 16 }}>Todavía no hay proyectos en el módulo de avance</div><Nota style={{ marginTop: 4 }}>Crea la primera OT con el asistente: en 4 pasos defines el contrato, la carpeta de Drive y los correos del cliente. Los procesos se crean con la plantilla de Gerencia y después los ajustas.</Nota></div>
+          <Btn tipo="p" onClick={onNueva}><Plus size={13} /> Nueva OT</Btn>
+        </div></Card>
+      )}
+      {lista.length > 0 && visibles.length === 0 && <Nota style={{ marginTop: 16 }}>Ninguna OT coincide con el filtro.</Nota>}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 14, marginTop: 14 }}>
+        {visibles.map(x => {
+          const o = x.ot, r = x.r
+          const pend = Number(x.alertas_pendientes || 0) + Number(x.aprobaciones_pendientes || 0) + Number(x.propuestas_pendientes || 0)
+          return (
+            <div key={o.id} role="button" tabIndex={0} onClick={() => onAbrir(o.id)} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onAbrir(o.id) } }}
+              style={{ background: S.paper, border: '1px solid ' + S.line, borderRadius: S.radius, boxShadow: S.shadow, padding: '14px 16px', cursor: 'pointer', display: 'flex', flexDirection: 'column', gap: 10, opacity: o.terminada ? .75 : 1 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, alignItems: 'flex-start' }}>
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontFamily: S.fontDisplay, fontWeight: 800, fontSize: 16, lineHeight: 1.15 }}><span style={{ color: S.orange }}>{o.codigo}</span> · {o.nombre}</div>
+                  <div style={{ fontSize: 12, color: S.textSoft, marginTop: 2 }}>{o.cliente || 'Sin cliente'}</div>
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-end' }}>
+                  {o.portal_publicado ? <Pill tono="verde">portal publicado</Pill> : <Pill tono="gris">sin publicar</Pill>}
+                  {o.terminada && <Pill tono="azul">terminada</Pill>}
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: 14, alignItems: 'center' }}>
+                <div style={{ fontFamily: S.fontDisplay, fontWeight: 800, fontSize: 28, lineHeight: 1 }}>{r ? fmtPct(r.real) : '—'}</div>
+                <div style={{ flex: 1 }}>
+                  <div style={{ height: 8, background: S.fog2, borderRadius: 4, overflow: 'hidden' }}><div style={{ height: '100%', width: Math.round((r?.real || 0) * 100) + '%', background: S.orange }} /></div>
+                  <div style={{ fontSize: 11, color: S.textFaint, marginTop: 4 }}>programa a hoy {r ? fmtPct(r.plan) : '—'}</div>
+                </div>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, fontSize: 12 }}>
+                <div><Eyebrow>Término vigente</Eyebrow><b>{fmtFecha(r?.plazo?.termino)}</b></div>
+                <div><Eyebrow>Último parte</Eyebrow><b>{x.ultimo_parte ? fmtFecha(x.ultimo_parte) : 'sin partes'}</b></div>
+                <div><Eyebrow>Pendientes</Eyebrow>{pend > 0 ? <b style={{ color: S.red }}>{pend}</b> : <span style={{ color: S.textFaint }}>ninguno</span>}<span style={{ color: S.textFaint }}> {x.alertas_pendientes > 0 && `· ${x.alertas_pendientes} alertas`}{x.aprobaciones_pendientes > 0 && ` · ${x.aprobaciones_pendientes} del cliente`}{x.propuestas_pendientes > 0 && ` · ${x.propuestas_pendientes} propuestas`}</span></div>
+                <div><Eyebrow>Acceso cliente</Eyebrow><b>{Number(x.clientes || 0) > 0 ? x.clientes + ' usuario' + (x.clientes > 1 ? 's' : '') : 'sin acceso'}</b></div>
+              </div>
+            </div>
+          )
+        })}
+      </div>
     </div>
   )
 }
@@ -176,23 +263,23 @@ function PanelComando({ datos, res, recargar, irA }) {
     const pts = []
     for (let i = 0; i <= 20; i++) { const f = sumarDias(ini, Math.round((total * i) / 20)); pts.push({ x: i / 20, plan: planGlobal(res.procesos, f, res.plazo.desplazamiento), real: null }) }
     const xHoy = Math.max(0, Math.min(1, dias(ini, hoy) / total))
-    // puntos reales: cero al inicio y el avance actual a hoy (los partes históricos darán la curva fina en la fase 2)
     pts.push({ x: 0, plan: null, real: 0 }, { x: xHoy, plan: null, real: res.real })
     return pts.sort((a, b) => a.x - b.x)
   }, [res, hoy])
   const alertas = (datos.alertas || []).slice(0, 6)
   const pendientes = (datos.aprobaciones || []).filter(a => a.estado === 'pend')
-  const zonas = useMemo(() => { const m = {}; for (const p of datos.partes || []) { const z = p.zona || 'Sin zona'; m[z] = (m[z] || 0) + Number(p.cantidad) } return Object.entries(m).sort((a, b) => b[1] - a[1]).slice(0, 8) }, [datos.partes])
+  // R8: por zona, cada proceso por separado (nunca se suman kg de procesos distintos).
+  const zonas = useMemo(() => avancePorZona(datos.partes, datos.procesos).slice(0, 8), [datos.partes, datos.procesos])
+  const ritmoTxt = res.ritmo ? res.ritmo.toLocaleString('es-CL', { maximumFractionDigits: 1 }) + ' t/sem' : '—'
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      {res.sinPartesDesde && <Aviso tono="naranja">Sin partes desde el {fmtFecha(res.sinPartesDesde)} ({res.diasSinPartes} días). El ritmo medido se mantiene en {ritmoTxt}: carga los partes de taller para que la proyección vuelva a moverse.</Aviso>}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12 }}>
         <Kpi acento l="Avance físico" v={fmtPct(res.real)} s={'programa a hoy ' + fmtPct(res.plan) + ' · ' + (res.real >= res.plan ? '+' : '') + ((res.real - res.plan) * 100).toLocaleString('es-CL', { maximumFractionDigits: 1 }) + ' pts'}>
           <div style={{ marginTop: 8 }}><Barras datos={res.procesos.map(p => ({ l: p.codigo, v: p.avance, t: fmtPct(p.avance) }))} color="rgba(255,255,255,.9)" alto={40} /></div>
         </Kpi>
-        <Kpi l="Plazo" v={res.plazo ? res.plazo.diaActual + ' / ' + ot.plazo_dias : '—'} s={res.plazo ? 'días · término ' + fmtFecha(res.plazo.termino) + (res.plazo.renovacion ? ' · renovado' : '') : 'falta el inicio'}>
-          <div style={{ position: 'absolute' }} />
-        </Kpi>
-        <Kpi l="Ritmo medido" v={res.ritmo ? res.ritmo.toLocaleString('es-CL', { maximumFractionDigits: 1 }) + ' t/sem' : '—'} s={res.ritmoRequerido && Number.isFinite(res.ritmoRequerido) ? 'necesario ' + res.ritmoRequerido.toLocaleString('es-CL', { maximumFractionDigits: 1 }) + ' t/sem' : 'se mide con los partes'} />
+        <Kpi l="Plazo" v={res.plazo ? res.plazo.diaActual + ' / ' + ot.plazo_dias : '—'} s={res.plazo ? 'días · término ' + fmtFecha(res.plazo.termino) + (res.plazo.renovacion ? ' · renovado' : '') : 'falta el inicio'} />
+        <Kpi l="Ritmo medido" v={ritmoTxt} s={res.sinPartesDesde ? 'sin partes desde ' + fmtFecha(res.sinPartesDesde) : res.ritmoRequerido && Number.isFinite(res.ritmoRequerido) ? 'necesario ' + res.ritmoRequerido.toLocaleString('es-CL', { maximumFractionDigits: 1 }) + ' t/sem' : 'se mide con los partes'} />
         <Kpi l="Término proyectado" v={res.proy.termino ? fmtFecha(res.proy.termino) : '—'} s={res.proy.termino ? (res.atraso > 0 ? res.atraso + ' días de atraso · multa ' + fmtMM(res.multa) : 'dentro del plazo') : 'necesita ritmo medido'} />
         <Kpi oscuro l="Cobrable (bruto)" v={fmtMM(res.bruto)} s={(datos.edp || []).length + ' EDP · espera del cliente ' + res.espera + ' días'} />
       </div>
@@ -213,7 +300,7 @@ function PanelComando({ datos, res, recargar, irA }) {
       <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: 14 }}>
         <Card title="Curva de avance · programa (gris) vs. real (naranja)" right={res.plazo ? 'del ' + fmtFecha(res.plazo.inicio) + ' al ' + fmtFecha(res.plazo.termino) : ''}>
           <Curva puntos={curva} alto={120} />
-          <div style={{ display: 'flex', gap: 14, marginTop: 6, fontSize: 11, color: S.textSoft }}><span><i style={{ display: 'inline-block', width: 14, height: 2, background: '#C9D1DA', verticalAlign: 'middle', marginRight: 5 }} />programa</span><span><i style={{ display: 'inline-block', width: 14, height: 3, background: S.orange, verticalAlign: 'middle', marginRight: 5 }} />real</span><span style={{ marginLeft: 'auto' }}>índice de cumplimiento {res.spi.toLocaleString('es-CL', { maximumFractionDigits: 2 })}</span></div>
+          <div style={{ display: 'flex', gap: 14, marginTop: 6, fontSize: 11, color: S.textSoft }}><span><i style={{ display: 'inline-block', width: 14, height: 2, background: S.fog2, verticalAlign: 'middle', marginRight: 5 }} />programa</span><span><i style={{ display: 'inline-block', width: 14, height: 3, background: S.orange, verticalAlign: 'middle', marginRight: 5 }} />real</span><span style={{ marginLeft: 'auto' }}>índice de cumplimiento {res.spi.toLocaleString('es-CL', { maximumFractionDigits: 2 })}</span></div>
         </Card>
         <Card title="Plazo consumido" right={res.plazo?.diasDetencion ? res.plazo.diasDetencion + ' días de detención' : null}>
           <div style={{ display: 'flex', gap: 14, alignItems: 'center' }}>
@@ -224,7 +311,7 @@ function PanelComando({ datos, res, recargar, irA }) {
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
-        <Card title="Alertas y pendientes" right={<><Btn tipo="s" disabled={enviandoCorreo} title="Manda por correo a Gerencia las alertas críticas y los avisos que aún no se enviaron (el cron lo hace solo cada hora)" onClick={async () => { setEnviandoCorreo(true); setMsgCorreo(''); try { const r = await api.enviarAlertasCorreo(); setMsgCorreo(r.correos ? r.correos + ' correo' + (r.correos === 1 ? '' : 's') + ' enviado' + (r.correos === 1 ? '' : 's') + ' (' + r.enviadas + ' alertas)' : 'Nada pendiente de enviar' + (r.creadas ? ' · ' + r.creadas + ' alerta(s) de vencimiento creadas' : '')) } catch (e) { setMsgCorreo('ERROR: ' + api.errorLegible(e)) } finally { setEnviandoCorreo(false); recargar() } }}>{enviandoCorreo ? 'Enviando…' : 'Enviar avisos ahora'}</Btn><Btn tipo="s" onClick={() => irA('libro')}>Libro de obra →</Btn></>}>
+        <Card title="Alertas y pendientes" right={<><Btn tipo="s" disabled={enviandoCorreo} title="Manda por correo a Gerencia las alertas críticas y los avisos que aún no se enviaron (el cron lo hace solo cada hora)" onClick={async () => { setEnviandoCorreo(true); setMsgCorreo(''); try { const r = await api.enviarAlertasCorreo(); setMsgCorreo(r.correos ? r.correos + ' correo' + (r.correos === 1 ? '' : 's') + ' enviado' + (r.correos === 1 ? '' : 's') + ' (' + r.enviadas + ' alertas)' : 'Nada pendiente de enviar' + (r.creadas ? ' · ' + r.creadas + ' alerta(s) de vencimiento creadas' : '') + (r.actualizadas ? ' · ' + r.actualizadas + ' actualizada(s)' : '')) } catch (e) { setMsgCorreo('ERROR: ' + api.errorLegible(e)) } finally { setEnviandoCorreo(false); recargar() } }}>{enviandoCorreo ? 'Enviando…' : 'Enviar avisos ahora'}</Btn><Btn tipo="s" onClick={() => irA('libro')}>Libro de obra →</Btn></>}>
           {msgCorreo && <div style={{ fontSize: 11.5, color: msgCorreo.startsWith('ERROR') ? S.red : S.green, marginBottom: 6 }}>{msgCorreo}</div>}
           {(datos.propuestas || []).length > 0 && <div onClick={() => irA('propuestas')} style={{ cursor: 'pointer', marginBottom: 8, padding: '9px 12px', border: '1px solid ' + S.orange, background: S.orangeSoft, borderRadius: 8, fontSize: 12.5 }}><b>{datos.propuestas.length} propuesta{datos.propuestas.length === 1 ? '' : 's'} del sistema</b> esperan tu confirmación · ver →</div>}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
@@ -236,7 +323,7 @@ function PanelComando({ datos, res, recargar, irA }) {
             {alertas.map(a => (
               <div key={a.id} style={{ display: 'flex', gap: 10, alignItems: 'flex-start', padding: '8px 10px', border: '1px solid ' + S.line, borderRadius: 8, opacity: a.leida ? .6 : 1 }}>
                 <span style={{ width: 4, alignSelf: 'stretch', borderRadius: 2, background: a.nivel === 'critico' ? S.red : a.nivel === 'aviso' ? '#B7791F' : S.green }} />
-                <div style={{ fontSize: 12, flex: 1 }}>{a.titulo}{a.cuerpo && <div style={{ color: S.textSoft }}>{a.cuerpo}</div>}<div style={{ color: S.textFaint, fontSize: 11 }}>{new Date(a.creado_en).toLocaleString('es-CL')}{a.correo_enviado ? ' · correo enviado' : ''}</div></div>
+                <div style={{ fontSize: 12, flex: 1 }}>{a.titulo}{a.cuerpo && <div style={{ color: S.textSoft }}>{a.cuerpo}</div>}<div style={{ color: S.textFaint, fontSize: 11 }}>{new Date(a.actualizado_en || a.creado_en).toLocaleString('es-CL')}{a.correo_enviado ? ' · correo enviado' : ''}</div></div>
                 {!a.leida && <Btn tipo="s" onClick={async () => { await api.marcarAlertaLeida(a.id); recargar() }}>Leída</Btn>}
               </div>
             ))}
@@ -245,14 +332,21 @@ function PanelComando({ datos, res, recargar, irA }) {
         </Card>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <Card title="Zonas con avance cargado" right={<Btn tipo="s" onClick={() => irA('carga')}>Cargar avance →</Btn>}>
-            {zonas.length === 0 ? <Nota>Cuando cargues partes con zona o eje, aquí verás cuánto lleva cada una.</Nota> : (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(110px, 1fr))', gap: 8 }}>
-                {zonas.map(([z, c]) => <div key={z} style={{ border: '1px solid ' + S.line, borderRadius: 8, padding: '8px 10px', background: S.fog }}><b style={{ fontFamily: S.fontDisplay }}>{z}</b><div style={{ fontSize: 11, color: S.textSoft }}>{c.toLocaleString('es-CL')} cargados</div></div>)}
+            {zonas.length === 0 ? <Nota>Cuando cargues partes con zona o eje, aquí verás cuánto lleva cada una, proceso por proceso.</Nota> : (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: 8 }}>
+                {zonas.map(z => (
+                  <div key={z.zona} style={{ border: '1px solid ' + S.line, borderRadius: 8, padding: '8px 10px', background: S.fog }}>
+                    <b style={{ fontFamily: S.fontDisplay }}>{z.zona}</b>
+                    <div style={{ marginTop: 4, display: 'flex', flexDirection: 'column', gap: 2 }}>
+                      {z.procesos.map(p => <div key={p.codigo} style={{ fontSize: 11, color: S.textSoft, display: 'flex', justifyContent: 'space-between', gap: 6 }}><span style={{ fontFamily: S.fontDisplay, fontWeight: 700, color: colorProceso(datos.procesos.find(x => x.codigo === p.codigo) || {}) }}>{p.codigo}</span><span>{p.cantidad.toLocaleString('es-CL', { maximumFractionDigits: 1 })} {p.unidad}</span></div>)}
+                    </div>
+                  </div>
+                ))}
               </div>
             )}
           </Card>
           <Card title="Últimos registros" right={<Btn tipo="s" onClick={() => irA('registros')}>Todos →</Btn>}>
-            {(datos.registros || []).slice(0, 5).map(r => <div key={r.id} style={{ fontSize: 12, padding: '4px 0', borderBottom: '1px solid #EEF1F4' }}><b>{fmtFecha(r.fecha).slice(0, 5)}</b> · {r.titulo}{r.detalle && <span style={{ color: S.textSoft }}> · {r.detalle}</span>}</div>)}
+            {(datos.registros || []).slice(0, 5).map(r => <div key={r.id} style={{ fontSize: 12, padding: '4px 0', borderBottom: '1px solid ' + S.lineSoft }}><b>{fmtFecha(r.fecha).slice(0, 5)}</b> · {r.titulo}{r.detalle && <span style={{ color: S.textSoft }}> · {r.detalle}</span>}</div>)}
             {(datos.registros || []).length === 0 && <Nota>Sin registros todavía.</Nota>}
           </Card>
         </div>
@@ -261,10 +355,10 @@ function PanelComando({ datos, res, recargar, irA }) {
   )
 }
 
-/* ---------------- 08 · Configuración ---------------- */
-function PanelConfig({ datos, res, recargar, otsERP }) {
+/* ---------------- 09 · Configuración ---------------- */
+function PanelConfig({ datos, res, recargar, otsERP, onCompartir }) {
   const ot = datos.ot
-  const [f, setF] = useState(() => ({ codigo: ot.codigo, nombre: ot.nombre, cliente: ot.cliente || '', fecha_inicio_contractual: ot.fecha_inicio_contractual, plazo_dias: ot.plazo_dias, kg_contrato: ot.kg_contrato, precio_contrato: ot.precio_contrato, suma_partidas: ot.suma_partidas, anticipo: ot.anticipo, retencion_pct: Math.round(Number(ot.retencion_pct) * 10000) / 100, amortizacion: ot.amortizacion, amortizacion_pct: Math.round(Number(ot.amortizacion_pct) * 10000) / 100, multa_dia: ot.multa_dia, drive_folder_id: ot.drive_folder_id || '', remitentes: (ot.remitentes_cliente || []).join(', '), correo_cliente: ot.correo_cliente || '' }))
+  const [f, setF] = useState(() => ({ codigo: ot.codigo, nombre: ot.nombre, cliente: ot.cliente || '', fecha_inicio_contractual: ot.fecha_inicio_contractual, plazo_dias: ot.plazo_dias, kg_contrato: ot.kg_contrato, precio_contrato: ot.precio_contrato, suma_partidas: ot.suma_partidas, anticipo: ot.anticipo, retencion_pct: Math.round(Number(ot.retencion_pct) * 10000) / 100, amortizacion: ot.amortizacion, amortizacion_pct: Math.round(Number(ot.amortizacion_pct) * 10000) / 100, multa_dia: ot.multa_dia, inicio_fabricacion: ot.inicio_fabricacion || '', drive_folder_id: ot.drive_folder_id || '', remitentes: (ot.remitentes_cliente || []).join(', '), correo_cliente: ot.correo_cliente || '' }))
   const [msg, setMsg] = useState('')
   const [creandoCarpeta, setCreandoCarpeta] = useState(false)
   const [perfiles, setPerfiles] = useState([])
@@ -272,7 +366,7 @@ function PanelConfig({ datos, res, recargar, otsERP }) {
   useEffect(() => { api.listarPerfilesInternos().then(setPerfiles).catch(() => {}) }, [])
   const set = k => e => setF(s => ({ ...s, [k]: e.target.value }))
   const run = async (fn, ok) => { setMsg(''); try { await fn(); setMsg(ok || 'Guardado'); recargar(); setTimeout(() => setMsg(''), 2500) } catch (e) { setMsg('ERROR: ' + api.errorLegible(e)) } }
-  const guardarContrato = () => run(() => api.actualizarOT(ot.id, { codigo: (f.codigo || ot.codigo).trim(), nombre: f.nombre, cliente: f.cliente || null, fecha_inicio_contractual: f.fecha_inicio_contractual, plazo_dias: Math.max(1, Math.round(num(f.plazo_dias))), kg_contrato: num(f.kg_contrato), precio_contrato: num(f.precio_contrato), suma_partidas: num(f.suma_partidas), anticipo: num(f.anticipo), retencion_pct: num(f.retencion_pct) / 100, amortizacion: f.amortizacion, amortizacion_pct: num(f.amortizacion_pct) / 100, multa_dia: num(f.multa_dia) }))
+  const guardarContrato = () => run(() => api.actualizarOT(ot.id, { codigo: (f.codigo || ot.codigo).trim(), nombre: f.nombre, cliente: f.cliente || null, fecha_inicio_contractual: f.fecha_inicio_contractual, plazo_dias: Math.max(1, Math.round(num(f.plazo_dias))), kg_contrato: num(f.kg_contrato), precio_contrato: num(f.precio_contrato), suma_partidas: num(f.suma_partidas), anticipo: num(f.anticipo), retencion_pct: num(f.retencion_pct) / 100, amortizacion: f.amortizacion, amortizacion_pct: num(f.amortizacion_pct) / 100, multa_dia: num(f.multa_dia), inicio_fabricacion: f.inicio_fabricacion || null }))
   const guardarFuentes = () => run(() => api.actualizarOT(ot.id, { drive_folder_id: f.drive_folder_id || null, remitentes_cliente: f.remitentes.split(/[,;\s]+/).map(s => s.trim()).filter(Boolean), correo_cliente: f.correo_cliente || null }))
   const guardarPartidas = () => run(() => Promise.all((datos.partidas || []).map(p => api.guardarPartida(p.id, { monto: num(partidas[p.id]) }))), 'Montos de partida guardados')
   const sumaPartidas = (datos.partidas || []).reduce((a, p) => a + num(partidas[p.id]), 0)
@@ -282,12 +376,22 @@ function PanelConfig({ datos, res, recargar, otsERP }) {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       {msg && <Aviso tono={msg.startsWith('ERROR') ? 'rojo' : 'verde'}>{msg}</Aviso>}
       <Card title="Portal del cliente" right={ot.portal_publicado ? <Pill tono="verde">publicado</Pill> : <Pill tono="gris">sin publicar</Pill>}>
-        <div style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap' }}>
-          <Switch on={ot.portal_publicado} onChange={v => run(() => api.actualizarOT(ot.id, { portal_publicado: v }), v ? 'Portal publicado: el cliente con acceso ya puede ver la obra' : 'Portal despublicado')} />
-          <div style={{ fontSize: 12.5, flex: 1, minWidth: 240 }}>Mientras esté apagado, el cliente no ve nada aunque tenga usuario. Lo que ve está a la derecha (vista «Cliente»).</div>
+        <div style={{ display: 'grid', gap: 10 }}>
+          <div style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap' }}>
+            <Switch on={ot.portal_publicado} onChange={v => run(() => api.actualizarOT(ot.id, { portal_publicado: v }), v ? 'Portal publicado: el cliente con acceso ya puede ver la obra' : 'Portal despublicado')} />
+            <div style={{ fontSize: 12.5, flex: 1, minWidth: 240 }}><b>Portal publicado.</b> Mientras esté apagado, el cliente no ve nada aunque tenga usuario. Lo que ve está en la vista «Cliente».</div>
+          </div>
+          <div style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap' }}>
+            <Switch on={!!ot.mostrar_proyeccion_cliente} onChange={v => run(() => api.actualizarOT(ot.id, { mostrar_proyeccion_cliente: v }), v ? 'El cliente ahora ve el término proyectado y el atraso' : 'El cliente ya no ve la proyección')} />
+            <div style={{ fontSize: 12.5, flex: 1, minWidth: 240 }}><b>Mostrar proyección al cliente.</b> Apagado por defecto: el cliente no ve término proyectado, días de atraso, multa ni ritmo. Enciéndelo solo si Gerencia decide informarlo.</div>
+          </div>
+          <div style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap' }}>
+            <Switch on={!!ot.terminada} onChange={v => run(() => api.actualizarOT(ot.id, { terminada: v }), v ? 'OT marcada como terminada' : 'OT de vuelta en curso')} />
+            <div style={{ fontSize: 12.5, flex: 1, minWidth: 240 }}><b>Obra terminada.</b> Sale del filtro «En curso» de la lista; nada se borra.</div>
+          </div>
         </div>
       </Card>
-      <AccesoCliente datos={datos} recargar={recargar} />
+      <AccesoCliente datos={datos} recargar={recargar} onCompartir={onCompartir} />
 
       <Card title="Datos del contrato" right={<Btn tipo="p" onClick={guardarContrato}>Guardar contrato</Btn>}>
         <div style={col2}>
@@ -296,6 +400,7 @@ function PanelConfig({ datos, res, recargar, otsERP }) {
           <Campo label="Cliente"><input value={f.cliente} onChange={set('cliente')} style={inp} list="avance-clientes" /><datalist id="avance-clientes">{[...new Set(otsERP.map(o => o.cliente).filter(Boolean))].map(c => <option key={c} value={c} />)}</datalist></Campo>
           <Campo label="Inicio contractual"><input type="date" value={f.fecha_inicio_contractual} onChange={set('fecha_inicio_contractual')} style={inp} /></Campo>
           <Campo label="Plazo (días)"><input inputMode="numeric" value={f.plazo_dias} onChange={set('plazo_dias')} style={inp} /></Campo>
+          <Campo label="Inicio de fabricación (para medir el ritmo)"><input type="date" value={f.inicio_fabricacion} onChange={set('inicio_fabricacion')} style={inp} /></Campo>
           <Campo label="Kg de contrato"><input inputMode="decimal" value={f.kg_contrato} onChange={set('kg_contrato')} style={inp} /></Campo>
           <Campo label="Precio contrato (neto)"><input inputMode="decimal" value={f.precio_contrato} onChange={set('precio_contrato')} style={inp} /></Campo>
           <Campo label="Suma de partidas a precio lista"><input inputMode="decimal" value={f.suma_partidas} onChange={set('suma_partidas')} style={inp} /></Campo>
@@ -305,7 +410,7 @@ function PanelConfig({ datos, res, recargar, otsERP }) {
           <Campo label="% si es proporcional"><input inputMode="decimal" value={f.amortizacion_pct} onChange={set('amortizacion_pct')} style={inp} disabled={f.amortizacion !== 'proporcional'} /></Campo>
           <Campo label="Multa por día de atraso"><input inputMode="decimal" value={f.multa_dia} onChange={set('multa_dia')} style={inp} /></Campo>
         </div>
-        <Nota style={{ marginTop: 8 }}>Factor contrato = precio ÷ suma de partidas = <b>{num(f.suma_partidas) > 0 ? (num(f.precio_contrato) / num(f.suma_partidas)).toFixed(4) : '—'}</b>. El método de amortización es una de las decisiones pendientes de Gerencia.</Nota>
+        <Nota style={{ marginTop: 8 }}>Factor contrato = precio ÷ suma de partidas = <b>{num(f.suma_partidas) > 0 ? (num(f.precio_contrato) / num(f.suma_partidas)).toFixed(4) : '—'}</b>. El ritmo se mide desde el inicio de fabricación (o desde el primer parte de taller si queda vacío) hasta el último parte, nunca hasta hoy.</Nota>
       </Card>
 
       <Card title="Partidas del contrato (precio lista)" right={<><span>suma {fmtCLP(sumaPartidas)}</span><Btn tipo="p" onClick={guardarPartidas}>Guardar partidas</Btn></>}>
@@ -339,6 +444,7 @@ function PanelConfig({ datos, res, recargar, otsERP }) {
               </div>) })}
           </div>
         )}
+        <Nota style={{ marginTop: 8 }}>Gerencia de Proyectos y Administración son administradores de todas las OT, existentes y nuevas, sin asignación por obra (perfil «administra Avance de obra»).</Nota>
       </Card>
     </div>
   )
@@ -374,7 +480,7 @@ function NuevaOT({ otsERP, onCerrar, onCreada }) {
   const g3 = { display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10 }
   return (
     <div onClick={onCerrar} style={{ position: 'fixed', inset: 0, background: 'rgba(16,19,21,.55)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
-      <div onClick={e => e.stopPropagation()} style={{ background: '#fff', borderRadius: 14, width: 'min(860px, 100%)', maxHeight: '92vh', overflow: 'auto', boxShadow: S.shadowMd, fontFamily: S.fontBody, color: S.text }}>
+      <div onClick={e => e.stopPropagation()} style={{ background: S.paper, borderRadius: 14, width: 'min(860px, 100%)', maxHeight: '92vh', overflow: 'auto', boxShadow: S.shadowMd, fontFamily: S.fontBody, color: S.text }}>
         <div style={{ padding: '16px 22px', borderBottom: '1px solid ' + S.line, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div><Eyebrow>Nueva OT en el módulo de avance</Eyebrow><div style={{ fontFamily: S.fontDisplay, fontWeight: 800, fontSize: 18 }}>{pasos[paso]}</div></div>
           <div style={{ display: 'flex', gap: 6 }}>{pasos.map((p, i) => <span key={p} style={{ width: 26, height: 26, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: S.fontDisplay, fontWeight: 800, fontSize: 12, background: i === paso ? S.orange : i < paso ? S.ink : S.fog2, color: i <= paso ? '#fff' : S.textSoft }}>{i + 1}</span>)}</div>
@@ -401,7 +507,7 @@ function NuevaOT({ otsERP, onCerrar, onCreada }) {
           </>)}
           {paso === 1 && (<>
             <Campo label="Carpeta de Drive (opcional: si la dejas vacía, el sistema la crea solo en Proyectos)"><input value={f.drive_folder_id} onChange={set('drive_folder_id')} style={inp} placeholder="Se crea sola al guardar" /></Campo>
-            <Nota>Es la carpeta que el sistema leerá en la fase 2 (contrato, planos, calidad). Puedes dejarla vacía y agregarla después en Configuración.</Nota>
+            <Nota>Es la carpeta que el sistema leerá (contrato, planos, calidad). Puedes dejarla vacía y agregarla después en Configuración.</Nota>
           </>)}
           {paso === 2 && (<>
             <Campo label="Correo de contacto del cliente"><input value={f.correo_cliente} onChange={set('correo_cliente')} style={inp} /></Campo>
@@ -411,7 +517,7 @@ function NuevaOT({ otsERP, onCerrar, onCreada }) {
           {paso === 3 && (
             <div style={{ fontSize: 13, lineHeight: 1.7 }}>
               Se creará <b>{f.codigo} · {f.nombre}</b>{f.cliente ? ' para ' + f.cliente : ''}, inicio {fmtFecha(f.fecha_inicio_contractual)}, plazo {f.plazo_dias} días, con los <b>10 procesos de la plantilla</b> (ING → PER → SUM → COR → ARM → SOL → PIN → MON → INT → TER), sus liberaciones interna y externa, las 5 partidas y el evento de inicio en el libro de obra.<br />
-              Tú quedas como administradora y el resto del equipo interno del ERP queda con acceso (gerencia como admin, los demás como operadores). El portal del cliente nace <b>sin publicar</b>.
+              Quien la crea y Gerencia de Proyectos quedan como administradores; el resto del equipo interno del ERP queda con acceso (gerencia como admin, los demás como operadores). El portal del cliente nace <b>sin publicar</b>.
               <Nota style={{ marginTop: 6 }}>Las cantidades totales de los procesos en kg toman los kg de contrato; las de m² y pedestales quedan en 1 para que las completes en «Procesos y liberaciones» antes de cargar avance.</Nota>
             </div>
           )}
@@ -429,35 +535,112 @@ function NuevaOT({ otsERP, onCerrar, onCreada }) {
   )
 }
 
-/* ---------------- Acceso del cliente (fase 3) ---------------- */
-function AccesoCliente({ datos, recargar }) {
+/* ---------------- Acceso del cliente (lista en Configuración) ---------------- */
+const estadoInvitacion = (i, ahora = Date.now()) => i.revocado_en ? ['revocada', 'gris'] : i.usado_en ? ['usada', 'verde'] : new Date(i.vence).getTime() < ahora ? ['vencida', 'rojo'] : ['vigente', 'naranja']
+function AccesoCliente({ datos, recargar, onCompartir }) {
   const ot = datos.ot
   const clientes = (datos.miembros || []).filter(m => m.rol === 'cliente')
-  const [usuario, setUsuario] = useState(() => String(ot.cliente || 'cliente').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '.').replace(/^\.+|\.+$/g, '').slice(0, 40))
-  const [nombre, setNombre] = useState(ot.cliente || '')
-  const [msg, setMsg] = useState(null) // { ok, texto, usuario, clave }
+  const invitaciones = datos.invitaciones || []
+  const [msg, setMsg] = useState(null)
   const [trab, setTrab] = useState(false)
-  const llamar = async (accion, u) => {
+  const llamar = async (body) => {
     setTrab(true); setMsg(null)
-    try { const r = await api.invitarCliente({ ot_id: ot.id, accion, usuario: u || usuario, nombre }); setMsg({ ok: true, texto: r.mensaje, usuario: r.usuario, clave: r.clave_inicial }); recargar() }
+    try { const r = await api.invitarCliente({ ot_id: ot.id, ...body }); setMsg({ ok: true, texto: r.mensaje, usuario: r.usuario, clave: r.clave_inicial, enlace: r.enlace }); recargar() }
     catch (e) { setMsg({ ok: false, texto: api.errorLegible(e) }) } finally { setTrab(false) }
   }
   return (
-    <Card title="Acceso del cliente al portal" right={clientes.length ? <Pill tono="verde">{clientes.length} usuario{clientes.length > 1 ? 's' : ''}</Pill> : <Pill tono="gris">sin usuario</Pill>}>
+    <Card title="Acceso del cliente al portal" right={<><span>{clientes.length ? clientes.length + ' con acceso' : 'sin acceso'} · {invitaciones.filter(i => estadoInvitacion(i)[0] === 'vigente').length} invitaciones vigentes</span>{onCompartir && <Btn tipo="p" onClick={onCompartir}><Share2 size={12} /> Compartir con el cliente</Btn>}</>}>
+      {clientes.length === 0 && invitaciones.length === 0 && <Nota>Nadie del cliente tiene acceso todavía. Pulsa «Compartir con el cliente» para enviarle la invitación por correo o copiar el enlace.</Nota>}
       {clientes.map(m => (
-        <div key={m.user_id} style={{ display: 'flex', gap: 10, alignItems: 'center', padding: '6px 0', borderBottom: '1px solid #EEF1F4', fontSize: 12.5 }}>
-          <span style={{ flex: 1 }}>Usuario <b>{m.usuario}</b>{m.debe_cambiar_clave ? <Pill tono="ambar" style={{ marginLeft: 6 }}>debe cambiar su clave al entrar</Pill> : <Pill tono="verde" style={{ marginLeft: 6 }}>clave propia</Pill>}</span>
-          <Btn tipo="s" disabled={trab} onClick={() => llamar('reiniciar', m.usuario)}>Reiniciar clave</Btn>
-          <Btn tipo="s" disabled={trab} onClick={() => { if (window.confirm('¿Quitar el acceso de ' + m.usuario + '? Podrás crearlo de nuevo.')) llamar('revocar', m.usuario) }} style={{ color: S.red }}>Revocar</Btn>
+        <div key={m.user_id} style={{ display: 'flex', gap: 10, alignItems: 'center', padding: '6px 0', borderBottom: '1px solid ' + S.lineSoft, fontSize: 12.5, flexWrap: 'wrap' }}>
+          <span style={{ flex: 1, minWidth: 200 }}><b>{m.nombre || m.usuario}</b> <span style={{ color: S.textSoft }}>· entra con {m.usuario}</span>{m.debe_cambiar_clave ? <Pill tono="ambar" style={{ marginLeft: 6 }}>debe cambiar su clave al entrar</Pill> : <Pill tono="verde" style={{ marginLeft: 6 }}>clave propia</Pill>}</span>
+          <Btn tipo="s" disabled={trab} onClick={() => llamar({ accion: 'reiniciar', usuario: m.usuario })}>Reiniciar clave</Btn>
+          <Btn tipo="s" disabled={trab} onClick={() => { if (window.confirm('¿Quitar el acceso de ' + m.usuario + '? Podrás invitarlo de nuevo.')) llamar({ accion: 'revocar', usuario: m.usuario }) }} style={{ color: S.red }}>Revocar</Btn>
         </div>
       ))}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: 10, alignItems: 'end', marginTop: 10 }}>
-        <Campo label="Usuario (sin espacios ni @)"><input value={usuario} onChange={e => setUsuario(e.target.value.toLowerCase().replace(/[^a-z0-9.]/g, ''))} style={inp} /></Campo>
-        <Campo label="Nombre que verá en pantalla"><input value={nombre} onChange={e => setNombre(e.target.value)} style={inp} /></Campo>
-        <Btn tipo="p" disabled={trab || usuario.length < 3} onClick={() => llamar('crear')}>{trab ? 'Creando…' : 'Crear acceso'}</Btn>
-      </div>
-      {msg && <div style={{ marginTop: 10 }}><Aviso tono={msg.ok ? 'verde' : 'rojo'}>{msg.texto}{msg.clave && <div style={{ marginTop: 8, fontFamily: S.fontDisplay, fontSize: 15 }}>Usuario: <b>{msg.usuario}</b> · Clave inicial: <b>{msg.clave}</b><div style={{ fontSize: 11.5, fontFamily: S.fontBody, fontWeight: 400, marginTop: 4 }}>Entra en app.sereinspa.com escribiendo solo el usuario (sin @). Anótala ahora: no se vuelve a mostrar. El cliente deberá cambiarla en su primer ingreso.</div></div>}</Aviso></div>}
+      {invitaciones.map(i => { const [est, tono] = estadoInvitacion(i); return (
+        <div key={i.id} style={{ display: 'flex', gap: 10, alignItems: 'center', padding: '6px 0', borderBottom: '1px solid ' + S.lineSoft, fontSize: 12.5, flexWrap: 'wrap' }}>
+          <span style={{ flex: 1, minWidth: 200 }}>Invitación {i.correo ? <>a <b>{i.correo}</b></> : <>por <b>enlace</b></>}{i.nombre ? ' · ' + i.nombre : ''} <span style={{ color: S.textFaint }}>· {new Date(i.creado_en).toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short' })}{i.enviado_correo ? ' · correo enviado' : ''}{est === 'vigente' ? ' · vence ' + new Date(i.vence).toLocaleDateString('es-CL') : ''}</span> <Pill tono={tono}>{est}</Pill></span>
+          {est !== 'usada' && est !== 'revocada' && <Btn tipo="s" disabled={trab} onClick={() => llamar({ accion: 'reenviar', invitacion_id: i.id })}>{i.correo ? 'Reenviar' : 'Nuevo enlace'}</Btn>}
+          {est === 'vigente' && <Btn tipo="s" disabled={trab} onClick={() => llamar({ accion: 'revocar_invitacion', invitacion_id: i.id })} style={{ color: S.red }}>Revocar</Btn>}
+        </div>) })}
+      {msg && <div style={{ marginTop: 10 }}><Aviso tono={msg.ok ? 'verde' : 'rojo'}>{msg.texto}{msg.clave && <div style={{ marginTop: 8, fontFamily: S.fontDisplay, fontSize: 15 }}>Usuario: <b>{msg.usuario}</b> · Clave inicial: <b>{msg.clave}</b><div style={{ fontSize: 11.5, fontFamily: S.fontBody, fontWeight: 400, marginTop: 4 }}>Anótala ahora: no se vuelve a mostrar. El cliente deberá cambiarla en su primer ingreso.</div></div>}{msg.enlace && <div style={{ marginTop: 6, fontSize: 12, wordBreak: 'break-all' }}>Enlace nuevo: <b>{msg.enlace}</b></div>}</Aviso></div>}
       <Nota style={{ marginTop: 8 }}>El cliente entra por la misma dirección del ERP y solo ve el portal de su obra (lo decide la base de datos, no la pantalla). Mientras el portal esté sin publicar, no verá nada aunque tenga usuario.</Nota>
     </Card>
+  )
+}
+
+/* ---------------- Compartir con el cliente (E3) ---------------- */
+function CompartirCliente({ datos, res, recargar, onCerrar }) {
+  const ot = datos.ot
+  const [modo, setModo] = useState('correo') // correo | enlace
+  const [correo, setCorreo] = useState(ot.correo_cliente || '')
+  const [nombre, setNombre] = useState(ot.cliente || '')
+  const [publicar, setPublicar] = useState(true)
+  const [trab, setTrab] = useState(false)
+  const [res2, setRes2] = useState(null) // { ok, texto, enlace, correo_enviado }
+  const [copiado, setCopiado] = useState(false)
+  const correoValido = /^\S+@\S+\.\S+$/.test(correo.trim())
+  const enviar = async () => {
+    if (modo === 'correo' && !correoValido) { setRes2({ ok: false, texto: 'Escribe un correo válido del cliente.' }); return }
+    if (!ot.portal_publicado && !publicar) { setRes2({ ok: false, texto: 'Para compartir hay que publicar el portal: marca la casilla o cancela.' }); return }
+    setTrab(true); setRes2(null)
+    try {
+      if (!ot.portal_publicado && publicar) await api.actualizarOT(ot.id, { portal_publicado: true })
+      const r = await api.invitarCliente({ ot_id: ot.id, accion: 'invitar', correo: modo === 'correo' ? correo.trim() : null, nombre: nombre.trim() || null, enviar_correo: modo === 'correo' })
+      setRes2({ ok: true, texto: r.mensaje, enlace: r.enlace, correo_enviado: r.correo_enviado })
+      recargar()
+    } catch (e) { setRes2({ ok: false, texto: api.errorLegible(e) }) } finally { setTrab(false) }
+  }
+  const copiar = async () => { try { await navigator.clipboard.writeText(res2.enlace); setCopiado(true); setTimeout(() => setCopiado(false), 2000) } catch (e) { setCopiado(false) } }
+  const Opcion = ({ k, I, t, d }) => (
+    <button onClick={() => setModo(k)} style={{ flex: 1, textAlign: 'left', border: '1px solid ' + (modo === k ? S.orange : S.line), background: modo === k ? S.orangeSoft : S.paper, borderRadius: 10, padding: '10px 12px', cursor: 'pointer', fontFamily: S.fontBody, color: S.text }}>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', fontWeight: 700, fontSize: 13 }}><I size={14} color={S.orange} /> {t}</div><div style={{ fontSize: 11.5, color: S.textSoft, marginTop: 3 }}>{d}</div>
+    </button>
+  )
+  return (
+    <div onClick={onCerrar} style={{ position: 'fixed', inset: 0, background: 'rgba(16,19,21,.55)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+      <div onClick={e => e.stopPropagation()} style={{ background: S.paper, borderRadius: 14, width: 'min(980px, 100%)', maxHeight: '92vh', overflow: 'auto', boxShadow: S.shadowMd, fontFamily: S.fontBody, color: S.text }}>
+        <div style={{ padding: '16px 22px', borderBottom: '1px solid ' + S.line, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+          <div><Eyebrow>{ot.codigo} · {ot.nombre}</Eyebrow><div style={{ fontFamily: S.fontDisplay, fontWeight: 800, fontSize: 18 }}>Compartir con el cliente</div></div>
+          <Btn onClick={onCerrar}>Cerrar</Btn>
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.1fr) minmax(280px, .9fr)', gap: 18, padding: 22 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ display: 'flex', gap: 10 }}>
+              <Opcion k="correo" I={Mail} t="Enviar por correo" d="El sistema le manda la invitación con el enlace a su obra, desde SEREIN." />
+              <Opcion k="enlace" I={Link2} t="Copiar enlace" d="Obtienes el enlace para mandarlo tú por WhatsApp u otro medio." />
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: modo === 'correo' ? '1fr 1fr' : '1fr', gap: 10 }}>
+              {modo === 'correo' && <Campo label="Correo del cliente"><input value={correo} onChange={e => setCorreo(e.target.value)} style={inp} placeholder="nombre@cliente.cl" type="email" /></Campo>}
+              <Campo label="Nombre de quien recibe (saludo)"><input value={nombre} onChange={e => setNombre(e.target.value)} style={inp} placeholder={ot.cliente || 'Nombre'} /></Campo>
+            </div>
+            <div style={{ border: '1px solid ' + S.line, borderRadius: 10, padding: '10px 12px', fontSize: 12.5, lineHeight: 1.6, background: S.fog }}>
+              <b>Reglas del enlace.</b> Lleva directo al portal de esta OT; el cliente no ve otras obras ni el ERP. Es de <b>un solo uso y vence a los 7 días</b>: al abrirlo crea su contraseña y desde entonces entra con su usuario y clave en {ENTRADA.replace('https://', '')}. Puedes invitar a más de una persona del cliente. Queda registrado a quién se compartió y cuándo.
+            </div>
+            {!ot.portal_publicado && (
+              <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 12.5, border: '1px solid ' + S.orange, background: S.orangeSoft, borderRadius: 10, padding: '10px 12px' }}>
+                <input type="checkbox" checked={publicar} onChange={e => setPublicar(e.target.checked)} style={{ marginTop: 2 }} />
+                <span><b>Publicar el portal al compartir.</b> Hoy está sin publicar: el cliente entraría y no vería la obra. A la derecha tienes la vista previa exacta de lo que verá.</span>
+              </label>
+            )}
+            {res2 && <Aviso tono={res2.ok ? 'verde' : 'rojo'}>{res2.texto}{res2.enlace && (
+              <div style={{ marginTop: 8, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                <code style={{ fontSize: 11.5, wordBreak: 'break-all', background: S.paper, padding: '6px 8px', borderRadius: 6, border: '1px solid ' + S.line, color: S.text, flex: 1, minWidth: 200 }}>{res2.enlace}</code>
+                <Btn tipo="p" onClick={copiar}><Copy size={12} /> {copiado ? 'Copiado' : 'Copiar enlace'}</Btn>
+              </div>)}</Aviso>}
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+              <Btn onClick={onCerrar}>{res2?.ok ? 'Listo' : 'Cancelar'}</Btn>
+              <Btn tipo="p" disabled={trab} onClick={enviar}>{trab ? 'Enviando…' : modo === 'correo' ? 'Enviar invitación' : 'Generar enlace'}</Btn>
+            </div>
+            <AccesoCliente datos={datos} recargar={recargar} onCompartir={null} />
+          </div>
+          <div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 8 }}><span style={{ fontFamily: S.fontDisplay, fontWeight: 800, fontSize: 13 }}>Lo que verá el cliente</span><Nota>{ot.portal_publicado ? 'portal publicado' : 'vista previa'}</Nota></div>
+            <div style={{ background: S.ink, borderRadius: 16, padding: 10, maxHeight: '64vh', overflow: 'auto' }}><VistaCliente datos={datos} resumen={res} modo="preview" usuario={nombre || ot.cliente} /></div>
+          </div>
+        </div>
+      </div>
+    </div>
   )
 }

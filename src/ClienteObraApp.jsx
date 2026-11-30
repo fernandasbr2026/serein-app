@@ -9,7 +9,7 @@ import { LogOut, HardHat, MessageSquare } from 'lucide-react'
 import { SEREIN } from './theme-serein.js'
 import VistaCliente from './avance/VistaCliente.jsx'
 import ChatMaestro from './avance/ChatMaestro.jsx'
-import { listarOts, cargarOT, responderAprobacion, errorLegible, miMembresia, claveCambiada } from './avance/api.js'
+import { listarOts, cargarOT, responderAprobacion, errorLegible, miMembresia, claveCambiada, enviarAlertasCorreo } from './avance/api.js'
 import { supabase } from './supabase.js'
 import { resumenOT } from './avance/calc.js'
 
@@ -46,6 +46,8 @@ export default function ClienteObraApp({ perfil, email, onLogout, userId }) {
   const responder = async (aprobacionId, accion, comentario) => {
     await responderAprobacion(aprobacionId, userId, accion, comentario)
     recargar()
+    // R6: comentario o rechazo ⇒ correo inmediato a Gerencia de Proyectos (la alerta la crea la base; aquí solo se dispara el envío).
+    if (accion !== 'ok') enviarAlertasCorreo().catch(() => {})
   }
 
   const resumen = datos && datos.ot ? resumenOT(datos) : null
