@@ -38,4 +38,39 @@ t('parte: armado válido', () => near(c.aplicarParte(pc, 'ARM', 5000), 0.157637,
 // resumenOT con las filas tal como vienen de la base
 const r = c.resumenOT({ ot: s.ot, procesos: s.procesos, partidas: s.partidas, libro: s.libro_obra, aprobaciones: [{ estado: 'pend', vence: '2026-11-03' }], partes: [] }, hoy)
 t('resumenOT: avance, plazo y bruto coinciden', () => { near(r.real * 100, E.avance_global_pct, 0.05, 'real'); assert.strictEqual(r.plazo.termino, E.termino_vigente); near(r.bruto / 1e6, E.bruto_acumulado_mm, 0.05, 'bruto'); assert.strictEqual(r.espera, 8) })
+// ---- Conformidad con la maqueta (documento de Gerencia de Proyectos, 30-11-2026) ----
+// R3: el ritmo se mide sobre el periodo con partes, no hasta hoy.
+const procesosId = s.procesos.map((p, i) => ({ ...p, id: 'p' + i }))
+const idDe = c => procesosId.find(p => p.codigo === c).id
+const partes914 = [
+  { proceso_id: idDe('COR'), fecha: '2026-10-29', cantidad: 40000 },
+  { proceso_id: idDe('ARM'), fecha: '2026-11-05', cantidad: 10763.7 },
+  { proceso_id: idDe('SOL'), fecha: '2026-11-11', cantidad: 10763.7 },
+]
+const base = { ot: { ...s.ot, inicio_fabricacion: s.ot.inicio_fabricacion }, procesos: procesosId, partidas: s.partidas, libro: s.libro_obra, aprobaciones: [{ estado: 'pend', vence: '2026-11-03' }], partes: partes914 }
+const r1111 = c.resumenOT(base, '2026-11-11')
+t('R3: con corte 11-11 el ritmo es 5,8 t/sem y el término proyectado 13-03-2027', () => {
+  near(Math.round(r1111.ritmo * 10) / 10, 5.8, 1e-9, 'ritmo'); assert.strictEqual(r1111.proy.termino, '2027-03-13'); assert.strictEqual(r1111.atraso, 18); near(r1111.multa / 1e6, 6.3, 1e-9, 'multa'); assert.strictEqual(r1111.sinPartesDesde, null)
+})
+const r3011 = c.resumenOT(base, '2026-11-30')
+t('R3: con corte 30-11 y sin partes nuevos el ritmo sigue en 5,8 y avisa falta de partes', () => {
+  near(Math.round(r3011.ritmo * 10) / 10, 5.8, 1e-9, 'ritmo'); assert.strictEqual(r3011.sinPartesDesde, '2026-11-11'); assert.strictEqual(r3011.diasSinPartes, 19)
+})
+t('R3: sin inicio de fabricación fijado se usa el primer parte de taller', () => { const r = c.resumenOT({ ...base, ot: { ...base.ot, inicio_fabricacion: null } }, '2026-11-11'); near(Math.round(r.ritmo * 10) / 10, 5.8, 1e-9, 'ritmo') })
+// R4: lo que viaja al chat coincide al decimal con el tablero.
+t('R4: el resumen del chat coincide con el tablero', () => {
+  const q = c.resumenCompacto(r3011)
+  assert.strictEqual(q.avance_fisico_texto, c.fmtPct(r3011.real)); assert.strictEqual(q.plazo.plazo_consumido_texto, c.fmtPct(r3011.plazo.plazoConsumido)); assert.strictEqual(q.plazo.termino_vigente, r3011.plazo.termino); assert.strictEqual(q.termino_proyectado, r3011.proy.termino); assert.strictEqual(q.atraso_proyectado_dias, r3011.atraso)
+  assert.strictEqual(q.avance_fisico_texto, '15,5 %')
+})
+// R8: zonas por proceso, sin sumar procesos distintos.
+t('R8: el avance por zona separa los procesos', () => {
+  const z = c.avancePorZona([{ proceso_id: idDe('COR'), fecha: '2026-10-29', cantidad: 40000, zona: 'B1' }, { proceso_id: idDe('SOL'), fecha: '2026-11-11', cantidad: 10763.7, zona: 'B1' }], procesosId)
+  assert.strictEqual(z.length, 1); assert.strictEqual(z[0].procesos.length, 2); assert.strictEqual(z[0].procesos[0].codigo, 'COR'); near(z[0].procesos[1].cantidad, 10763.7, 1e-9, 'sol')
+})
+// Proyección de EDP por kg: crece con el tiempo y respeta el anticipo.
+t('proyección de EDP: brutos crecientes y netos no negativos', () => {
+  const pj = c.proyeccionEDP({ res: r1111, ot: base.ot, partidas: s.partidas, edp: [] })
+  assert.strictEqual(pj.length, 5); for (let i = 1; i < pj.length; i++) assert.ok(pj[i].brutoAcumulado >= pj[i - 1].brutoAcumulado); assert.ok(pj.every(x => x.neto >= 0)); assert.ok(pj[4].kgFabricados > pj[0].kgFabricados)
+})
 console.log(`RESULTADO: ${n} pruebas OK, 0 fallas`)

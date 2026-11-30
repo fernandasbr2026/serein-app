@@ -138,17 +138,25 @@ export function resumenOT({ ot, procesos, partidas, libro, aprobaciones, partes 
   try { plazo = plazoVigente(eventos, Number(ot?.plazo_dias || 0), hoy) } catch (e) { plazo = null }
   const real = avanceGlobal(ps)
   const plan = plazo ? planGlobal(ps, hoy, plazo.desplazamiento) : 0
-  // Ritmo de fabricación medido SOLO con lo cargado (nunca con capacidad
-  // declarada): toneladas soldadas (la soldadura es la pieza fabricada) entre
-  // la fecha del primer parte de taller y hoy. Igual que la lista de
-  // aceptación del paquete (ritmo = kg soldados / días desde inicio de fabricación × 7).
+  // Ritmo de fabricación (R3 del documento de conformidad): toneladas
+  // soldadas (la soldadura es la pieza fabricada) sobre el PERIODO CON PARTES,
+  // nunca hasta hoy. El periodo va desde el inicio de fabricación de la OT (o
+  // el primer parte de taller si no está fijado) hasta el último parte de
+  // taller, con un mínimo de una semana. Así el ritmo no baja solo porque
+  // pasen días sin cargar partes; en ese caso se avisa «Sin partes desde…».
   const kg = Number(ot?.kg_contrato || 0)
   const sol = ps.find(p => p.codigo === 'SOL')
   const avFab = sol ? sol.avance : 0
   const idsTaller = new Set((procesos || []).filter(p => ['COR', 'ARM', 'SOL'].includes(p.codigo)).map(p => p.id))
-  const fechasTaller = (partes || []).filter(p => idsTaller.has(p.proceso_id)).map(p => p.fecha).sort()
-  const semanas = fechasTaller.length ? Math.max(7, dias(fechasTaller[0], hoy)) / 7 : 0
-  const ritmo = semanas > 0 ? (kg * avFab) / 1000 / semanas : 0
+  const fechasTaller = (partes || []).filter(p => idsTaller.has(p.proceso_id)).map(p => String(p.fecha).slice(0, 10)).sort()
+  const fechasTodas = (partes || []).map(p => String(p.fecha).slice(0, 10)).sort()
+  const inicioFab = ot?.inicio_fabricacion ? String(ot.inicio_fabricacion).slice(0, 10) : (fechasTaller[0] || null)
+  const finFab = fechasTaller.length ? fechasTaller[fechasTaller.length - 1] : null
+  const semanas = inicioFab && finFab ? Math.max(7, dias(inicioFab, finFab)) / 7 : 0
+  const ritmo = semanas > 0 && avFab > 0 ? (kg * avFab) / 1000 / semanas : 0
+  const ultimoParte = fechasTodas.length ? fechasTodas[fechasTodas.length - 1] : null
+  const diasSinPartes = ultimoParte ? Math.max(0, dias(ultimoParte, hoy)) : null
+  const sinPartesDesde = ultimoParte && diasSinPartes > 7 ? ultimoParte : null
   const tRestantes = (kg * (1 - avFab)) / 1000
   const proy = proyeccionTermino(tRestantes, ritmo, hoy)
   const atraso = plazo && proy.termino ? atrasoDias(proy.termino, plazo.termino) : 0
@@ -157,10 +165,74 @@ export function resumenOT({ ot, procesos, partidas, libro, aprobaciones, partes 
   const bruto = brutoAcumulado(partidas || [], avPartida, factor)
   const espera = esperaClienteTotal((aprobaciones || []).map(a => ({ estado: a.estado, vence: a.vence })), hoy)
   return {
-    hoy, procesos: ps, plazo, real, plan, spi: spi(real, plan), ritmo, tRestantes, proy, atraso,
+    hoy, procesos: ps, plazo, real, plan, spi: spi(real, plan), ritmo, tRestantes, proy, atraso, inicioFab, finFab, ultimoParte, diasSinPartes, sinPartesDesde,
     multa: multaExpuesta(atraso, Number(ot?.multa_dia || 0)), avPartida, factor, bruto, espera,
     ritmoRequerido: plazo ? ritmoRequerido(tRestantes, hoy, sumarDias(plazo.termino, -14)) : null,
   }
+}
+
+/* 7b. Cifras que viajan al chat (R4) ------------------------------------ */
+// El chat NO calcula: recibe estas cifras ya redondeadas desde el mismo
+// resumenOT que pinta el tablero y las cita tal cual. La prueba automática
+// compara este objeto con el resumen para que nunca difieran.
+export function resumenCompacto(r) {
+  if (!r) return null
+  const n = x => (x == null || !Number.isFinite(Number(x)) ? null : Math.round(Number(x) * 10000) / 10000)
+  const pct = x => (x == null ? null : fmtPct(x))
+  return {
+    avance_fisico: n(r.real), avance_fisico_texto: pct(r.real), programa_a_hoy: n(r.plan), programa_a_hoy_texto: pct(r.plan), spi: n(r.spi),
+    plazo: r.plazo ? { inicio_contractual: r.plazo.inicioContractual, inicio_vigente: r.plazo.inicio, termino_vigente: r.plazo.termino, dia_actual: r.plazo.diaActual, plazo_consumido: n(r.plazo.plazoConsumido), plazo_consumido_texto: pct(r.plazo.plazoConsumido), renovado_el: r.plazo.renovacion || null, detenciones_dias: r.plazo.diasDetencion } : null,
+    ritmo_t_sem: n(r.ritmo), ritmo_requerido_t_sem: Number.isFinite(r.ritmoRequerido) ? n(r.ritmoRequerido) : null, t_restantes: n(r.tRestantes), sin_partes_desde: r.sinPartesDesde || null,
+    termino_proyectado: r.proy?.termino || null, atraso_proyectado_dias: r.atraso, multa_expuesta: n(r.multa), bruto_cobrable: n(r.bruto), factor_contrato: n(r.factor), espera_cliente_dias: r.espera,
+    procesos: (r.procesos || []).map(p => ({ codigo: p.codigo, avance: n(p.avance), avance_texto: pct(p.avance) })),
+  }
+}
+
+/* 7c. Proyección de EDP por kg avanzado (maqueta, pestaña EDP) ------------ */
+// Cinco ventanas de EDP cada 28 días desde hoy. La fabricación avanza al
+// ritmo medido; pintura, montaje e intumescente/terminación la siguen con
+// desfases de 7, 21 y 35 días (supuestos de la maqueta). El bruto de cada
+// ventana sale de las partidas a precio lista × factor contrato y la cascada
+// (amortización del anticipo, retención) es la misma de secuenciaEDP.
+export function proyeccionEDP({ res, ot, partidas, edp }, ventanas = 5, cadaDias = 28) {
+  if (!res || !(res.ritmo > 0)) return []
+  const kg = Number(ot?.kg_contrato || 0); if (!(kg > 0)) return []
+  const r = res.ritmo, f = res.factor || 1
+  const prov = res.procesos.filter(p => p.partida === 'prov')
+  const pesoProv = prov.reduce((a, p) => a + p.pesoEdp, 0)
+  const prov0 = pesoProv > 0 ? prov.reduce((a, p) => a + p.pesoEdp * p.avance, 0) / pesoProv : 0
+  const sol = res.procesos.find(p => p.codigo === 'SOL'), fab0 = sol ? sol.avance : 0
+  const monto = c => Number(((partidas || []).find(p => p.codigo === c) || {}).monto || 0)
+  const prm = { anticipo: Number(ot?.anticipo || 0), retencionPct: Number(ot?.retencion_pct || 0), amortizacion: ot?.amortizacion || 'total', amortizacionPct: Number(ot?.amortizacion_pct || 0.3) }
+  const previos = (edp || []).map(e => Number(e.bruto_acumulado))
+  const brutos = []
+  const filas = []
+  for (let i = 1; i <= ventanas; i++) {
+    const fecha = sumarDias(res.hoy, cadaDias * i), dd = cadaDias * i
+    const t = k => clamp((r / 7) * (dd - k) / (kg / 1000))
+    const fabF = Math.min(1, fab0 + (r / 7) * dd / (kg / 1000)), pinF = t(7), monF = t(21), intF = t(35)
+    const provF = fab0 < 1 ? prov0 + (1 - prov0) * (fabF - fab0) / (1 - fab0) : 1
+    const B = f * (monto('prov') * provF + monto('mon') * monF + monto('pin') * pinF + (monto('int') + monto('ter')) * intF)
+    brutos.push(Math.max(B, brutos[brutos.length - 1] || 0, previos[previos.length - 1] || 0))
+    filas.push({ n: previos.length + i, fecha, kgFabricados: fabF * kg, kgMontados: monF * kg })
+  }
+  const sec = secuenciaEDP([...previos, ...brutos], prm).slice(previos.length)
+  return filas.map((fl, i) => ({ ...fl, brutoAcumulado: sec[i].brutoAcumulado, periodo: sec[i].periodo, amortizacion: sec[i].amortizacion, retencion: sec[i].retencion, neto: sec[i].neto }))
+}
+
+/* 7d. Avance por zona, por proceso (R8: nunca se suman procesos distintos) */
+export function avancePorZona(partes, procesos) {
+  const porId = Object.fromEntries((procesos || []).map(p => [p.id, p]))
+  const m = {}
+  for (const pt of partes || []) {
+    const p = porId[pt.proceso_id]; if (!p) continue
+    const z = pt.zona || 'Sin zona'
+    const zona = (m[z] = m[z] || { zona: z, procesos: {}, ultimo: null })
+    const q = (zona.procesos[p.codigo] = zona.procesos[p.codigo] || { codigo: p.codigo, nombre: p.nombre, unidad: p.unidad, cantidad: 0, orden: p.orden || 0 })
+    q.cantidad += Number(pt.cantidad || 0)
+    if (!zona.ultimo || pt.fecha > zona.ultimo) zona.ultimo = pt.fecha
+  }
+  return Object.values(m).map(z => ({ zona: z.zona, ultimo: z.ultimo, procesos: Object.values(z.procesos).sort((a, b) => a.orden - b.orden) })).sort((a, b) => (b.ultimo || '').localeCompare(a.ultimo || ''))
 }
 
 /* 8. Plantilla de procesos para una OT nueva ------------------------------ */

@@ -6,12 +6,10 @@
 // base de datos (políticas del esquema `avance`): el cliente no puede pedir
 // lo interno aunque conozca la dirección.
 import React, { useState } from 'react'
-import { SEREIN } from '../theme-serein.js'
-import { fmtPct, fmtFecha, TIPOS_EVENTO } from './calc.js'
-import { COLOR_PARTIDA } from './ui.jsx'
+import { fmtPct, fmtFecha, fmtMM, TIPOS_EVENTO, proyeccionEDP } from './calc.js'
+import { COLOR_PARTIDA, S } from './ui.jsx'
 
-const S = SEREIN
-const card = { background: '#fff', border: '1px solid ' + S.line, borderRadius: 8, padding: '10px 12px', fontSize: 12.5 }
+const card = { background: S.paper, border: '1px solid ' + S.line, borderRadius: 8, padding: '10px 12px', fontSize: 12.5 }
 const h5 = { margin: '0 0 6px', fontFamily: S.fontDisplay, fontSize: 12.5, fontWeight: 700 }
 const barra = (pct, color) => (
   <span style={{ display: 'block', height: 8, background: S.fog2, borderRadius: 4, overflow: 'hidden' }}>
@@ -41,7 +39,10 @@ export default function VistaCliente({ datos, resumen, modo = 'preview', onRespo
   const r = resumen
   const ot = d.ot
   const pendientes = d.aprobaciones.filter(a => a.estado === 'pend')
-  const estadoPlazo = !r?.plazo ? null : r.atraso > 0 ? { t: 'Con atraso proyectado', bg: S.redSoft, fg: S.red } : r.plazo.renovacion ? { t: 'En plazo renovado', bg: S.greenSoft, fg: S.green } : { t: 'En plazo', bg: S.greenSoft, fg: S.green }
+  // R9: el cliente no ve término proyectado, atraso, multa ni ritmo salvo que la OT tenga encendido «Mostrar proyección al cliente».
+  const verProyeccion = !!ot.mostrar_proyeccion_cliente
+  const estadoPlazo = !r?.plazo ? null : verProyeccion && r.atraso > 0 ? { t: 'Con atraso proyectado', bg: S.redSoft, fg: S.red } : { t: 'Término vigente ' + fmtFecha(r.plazo.termino), bg: S.greenSoft, fg: S.green }
+  const proyEDP = proyeccionEDP({ res: r, ot, partidas: datos.partidas, edp: d.edp })
   const esPreview = modo === 'preview'
   const procesosRes = (r?.procesos || []).filter(p => p.visibleCliente)
 
@@ -54,7 +55,7 @@ export default function VistaCliente({ datos, resumen, modo = 'preview', onRespo
 
   return (
     <div style={{ background: S.fog, borderRadius: 12, overflow: 'hidden', fontFamily: S.fontBody, color: S.text }}>
-      <div style={{ background: '#fff', padding: '12px 14px', borderBottom: '1px solid ' + S.line, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+      <div style={{ background: S.paper, padding: '12px 14px', borderBottom: '1px solid ' + S.line, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
         <div>
           <div style={{ fontFamily: S.fontDisplay, fontSize: 14.5, fontWeight: 800 }}>{ot.nombre}</div>
           <div style={{ color: S.textSoft, fontSize: 11.5 }}>SEREIN Group · {ot.cliente || 'Cliente'} · {ot.codigo}{usuario && usuario !== ot.cliente ? ' · ' + usuario : ''}</div>
@@ -116,7 +117,7 @@ export default function VistaCliente({ datos, resumen, modo = 'preview', onRespo
           <div style={h5}>Libro de obra</div>
           {d.libro.length === 0 && <div style={{ color: S.textFaint }}>Todavía no hay eventos publicados.</div>}
           {d.libro.slice(0, 8).map(e => (
-            <div key={e.id} style={{ padding: '3px 0', borderTop: '1px solid #EEF1F4' }}>
+            <div key={e.id} style={{ padding: '3px 0', borderTop: '1px solid ' + S.lineSoft }}>
               <b>{fmtFecha(e.fecha)}</b>{e.hasta ? ' → ' + fmtFecha(e.hasta) : ''} · {e.titulo} <span style={{ color: S.textFaint, fontSize: 11 }}>· {TIPOS_EVENTO[e.tipo] || e.tipo}</span>
               {e.detalle && <div style={{ color: S.textSoft, fontSize: 11.5 }}>{e.detalle}</div>}
             </div>
@@ -127,7 +128,7 @@ export default function VistaCliente({ datos, resumen, modo = 'preview', onRespo
           <div style={h5}>Documentos</div>
           {d.documentos.length === 0 && <div style={{ color: S.textFaint }}>Sin documentos publicados.</div>}
           {d.documentos.map(doc => (
-            <div key={doc.id} style={{ padding: '3px 0', borderTop: '1px solid #EEF1F4' }}>
+            <div key={doc.id} style={{ padding: '3px 0', borderTop: '1px solid ' + S.lineSoft }}>
               {doc.url ? <a href={doc.url} target="_blank" rel="noreferrer" style={{ color: S.orangeDark, fontWeight: 600, textDecoration: 'none' }}>{doc.titulo}</a> : <b>{doc.titulo}</b>}
               {doc.paso && <span style={{ color: S.textFaint, fontSize: 11 }}> · {doc.paso}</span>}
               {doc.descripcion && <div style={{ color: S.textSoft, fontSize: 11.5 }}>{doc.descripcion}</div>}
@@ -135,6 +136,30 @@ export default function VistaCliente({ datos, resumen, modo = 'preview', onRespo
           ))}
           {d.edp.length > 0 && <div style={{ marginTop: 6, color: S.textSoft }}>EDP: {d.edp.map(e => 'N°' + e.numero + ' ' + e.estado).join(' · ')}</div>}
         </div>
+
+        {verProyeccion && r?.proy?.termino && (
+          <div style={card}>
+            <div style={h5}>Proyección</div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+              <div><div style={{ fontSize: 10, letterSpacing: '.08em', textTransform: 'uppercase', color: S.textFaint, fontWeight: 700 }}>Término proyectado</div><b>{fmtFecha(r.proy.termino)}</b></div>
+              <div><div style={{ fontSize: 10, letterSpacing: '.08em', textTransform: 'uppercase', color: S.textFaint, fontWeight: 700 }}>Atraso proyectado</div><b style={{ color: r.atraso > 0 ? S.red : S.green }}>{r.atraso} días</b></div>
+            </div>
+          </div>
+        )}
+
+        {proyEDP.length > 0 && (
+          <div style={card}>
+            <div style={h5}>Proyección de estados de pago</div>
+            <div style={{ fontSize: 11.5, color: S.textSoft, marginBottom: 6 }}>Estimación según los kg avanzados, para los próximos meses.</div>
+            {proyEDP.map(f => (
+              <div key={f.n} style={{ display: 'grid', gridTemplateColumns: '1fr auto auto', gap: 10, padding: '4px 0', borderTop: '1px solid ' + S.lineSoft, fontVariantNumeric: 'tabular-nums' }}>
+                <span><b>EDP N°{f.n}</b> <span style={{ color: S.textFaint, fontSize: 11 }}>{fmtFecha(f.fecha)}</span></span>
+                <span style={{ color: S.textSoft, fontSize: 11.5 }}>{Math.round(f.kgFabricados).toLocaleString('es-CL')} kg</span>
+                <span style={{ fontFamily: S.fontDisplay, fontWeight: 700, color: f.neto > 0 ? S.orangeDark : S.textFaint }}>{fmtMM(f.neto)}</span>
+              </div>
+            ))}
+          </div>
+        )}
         <div style={{ fontSize: 11, color: S.textFaint, textAlign: 'center' }}>Dudas sobre plazos, precios o adicionales: escríbenos a SEREIN. Esta vista muestra solo lo publicado para tu obra.</div>
       </div>
     </div>

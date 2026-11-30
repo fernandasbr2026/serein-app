@@ -4,7 +4,7 @@
 import React, { useState, useMemo, useEffect } from 'react'
 import * as api from './api.js'
 import { S, Card, Eyebrow, Pill, Btn, inp, Campo, Nota, Aviso, Switch, Luz, ESTADO_LIB, Estanque, Barras, colorProceso, COLOR_PARTIDA, COLOR_PARTIDA_SUAVE } from './ui.jsx'
-import { fmtPct, fmtCLP, fmtMM, fmtFecha, hoyISO, planProceso, secuenciaEDP, TIPOS_EVENTO, PARTIDAS_NOMBRE, PARTIDAS, dias } from './calc.js'
+import { fmtPct, fmtCLP, fmtMM, fmtFecha, hoyISO, planProceso, secuenciaEDP, proyeccionEDP, TIPOS_EVENTO, PARTIDAS_NOMBRE, PARTIDAS, dias } from './calc.js'
 
 const num = v => { const n = Number(String(v ?? '').replace(/\./g, '').replace(',', '.')); return Number.isFinite(n) ? n : 0 }
 const useGuardar = recargar => {
@@ -65,7 +65,7 @@ export function PanelProcesos({ datos, res, recargar }) {
               const li = libDe(p.id, 'interna'), le = libDe(p.id, 'externa')
               const selLib = (tipo, l) => <select value={l?.estado || 'pend'} onChange={e => cambiarLib(p, tipo, e.target.value)} style={{ ...inp, padding: '4px 6px', width: 'auto', color: (ESTADO_LIB[l?.estado || 'pend'] || [])[1] === S.fog2 ? S.textSoft : (ESTADO_LIB[l?.estado || 'pend'] || [])[1], fontWeight: 600 }}>{Object.entries(ESTADO_LIB).map(([k, [t]]) => <option key={k} value={k}>{t}</option>)}</select>
               return (
-                <tr key={p.id} style={{ borderBottom: '1px solid #EEF1F4' }}>
+                <tr key={p.id} style={{ borderBottom: '1px solid ' + S.lineSoft }}>
                   <td style={{ padding: '6px 10px', fontFamily: S.fontDisplay, fontWeight: 800, color: colorProceso(p) }}>{p.codigo}</td>
                   <td style={{ padding: '6px 10px' }}><input value={ed[p.id]?.nombre ?? p.nombre} onChange={e => setEd(s => ({ ...s, [p.id]: { ...(s[p.id] || {}), nombre: e.target.value } }))} style={{ ...inp, padding: '4px 7px', minWidth: 170 }} /><div style={{ fontSize: 10.5, color: S.textFaint }}>{p.predecesor ? 'no puede superar a ' + p.predecesor : 'sin predecesor'}</div></td>
                   <td style={{ padding: '6px 10px' }}>{campo(p, 'duracion_sem', { inputMode: 'decimal' })}</td>
@@ -102,7 +102,7 @@ export function PanelEDP({ datos, res, recargar, onPDF }) {
     <div style={{ display: 'grid', gridTemplateColumns: '1.3fr 1fr', gap: 14 }}>
       <Card title="Avance valorizado por partida" right={<span>factor contrato {res.factor.toFixed(4)} · bruto cobrable <b style={{ color: S.text }}>{fmtMM(res.bruto)}</b></span>}>
         {partidas.map(({ c, fila, av }) => (
-          <div key={c} style={{ display: 'grid', gridTemplateColumns: '170px 1fr 90px 110px', gap: 10, alignItems: 'center', padding: '7px 0', borderBottom: '1px solid #EEF1F4', fontSize: 12 }}>
+          <div key={c} style={{ display: 'grid', gridTemplateColumns: '170px 1fr 90px 110px', gap: 10, alignItems: 'center', padding: '7px 0', borderBottom: '1px solid ' + S.lineSoft, fontSize: 12 }}>
             <span style={{ fontWeight: 600 }}><i style={{ display: 'inline-block', width: 9, height: 9, borderRadius: 2, background: COLOR_PARTIDA[c], marginRight: 6 }} />{fila.nombre}</span>
             <span style={{ display: 'block', height: 8, background: S.fog2, borderRadius: 4, overflow: 'hidden' }}><i style={{ display: 'block', height: '100%', width: Math.round(av * 100) + '%', background: COLOR_PARTIDA[c] }} /></span>
             <span style={{ textAlign: 'right', fontFamily: S.fontDisplay, fontWeight: 700 }}>{fmtPct(av)}</span>
@@ -124,9 +124,10 @@ export function PanelEDP({ datos, res, recargar, onPDF }) {
           <div style={{ marginTop: 10, display: 'flex', gap: 8 }}><Btn tipo="p" onClick={emitir}>Crear EDP N°{(datos.edp || []).length + 1} en borrador</Btn>{onPDF && <Btn onClick={() => onPDF(null)}>PDF del cálculo</Btn>}</div>
           <Nota style={{ marginTop: 6 }}>El cliente solo ve los EDP presentados, aprobados o pagados.</Nota>
         </Card>
+        <ProyeccionEDP datos={datos} res={res} />
         <Card title="EDP registrados" pad={false}>
           {(datos.edp || []).length === 0 ? <Nota style={{ padding: 12 }}>Todavía no hay EDP.</Nota> : (datos.edp || []).map(e => (
-            <div key={e.id} style={{ display: 'grid', gridTemplateColumns: '50px 80px 1fr auto auto auto', gap: 8, alignItems: 'center', padding: '8px 14px', borderBottom: '1px solid #EEF1F4', fontSize: 12 }}>
+            <div key={e.id} style={{ display: 'grid', gridTemplateColumns: '50px 80px 1fr auto auto auto', gap: 8, alignItems: 'center', padding: '8px 14px', borderBottom: '1px solid ' + S.lineSoft, fontSize: 12 }}>
               <b>N°{e.numero}</b><span style={{ color: S.textSoft }}>{fmtFecha(e.fecha)}</span><span>neto <b>{fmtCLP(e.neto)}</b> · bruto acum. {fmtMM(e.bruto_acumulado)}</span>
               <select value={e.estado} onChange={ev => run(() => api.actualizarEDP(e.id, { estado: ev.target.value }), 'Estado del EDP actualizado')} style={{ ...inp, width: 'auto', padding: '3px 6px' }}>{['borrador', 'presentado', 'aprobado', 'pagado'].map(s => <option key={s}>{s}</option>)}</select>
               <Pill tono={e.estado === 'pagado' ? 'verde' : e.estado === 'borrador' ? 'gris' : 'naranja'}>{e.estado}</Pill>
@@ -136,6 +137,28 @@ export function PanelEDP({ datos, res, recargar, onPDF }) {
         </Card>
       </div>
     </div>
+  )
+}
+
+// Proyección de EDP por kg avanzado (maqueta): ventanas cada 28 días al ritmo medido.
+export function ProyeccionEDP({ datos, res, compacta = false }) {
+  const filas = useMemo(() => proyeccionEDP({ res, ot: datos.ot, partidas: datos.partidas, edp: datos.edp }), [datos, res])
+  if (!filas.length) return compacta ? null : <Card title="Proyección de EDP por kg avanzado"><Nota>Se calcula cuando hay ritmo medido (partes de taller cargados).</Nota></Card>
+  const primero = filas.find(f => f.neto > 0)
+  const th = { fontSize: 10.5, textTransform: 'uppercase', letterSpacing: '.06em', color: S.textFaint, fontWeight: 700, textAlign: 'right', padding: '6px 8px', borderBottom: '1px solid ' + S.line, whiteSpace: 'nowrap' }
+  const td = { padding: '6px 8px', borderBottom: '1px solid ' + S.lineSoft, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }
+  return (
+    <Card title="Proyección de EDP por kg avanzado" right={compacta ? null : <span>ritmo medido {res.ritmo.toLocaleString('es-CL', { maximumFractionDigits: 1 })} t/sem</span>} pad={false}>
+      <div style={{ overflowX: 'auto' }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+          <thead><tr><th style={{ ...th, textAlign: 'left' }}>Ventana</th><th style={th}>kg fabricados</th>{!compacta && <th style={th}>kg montados</th>}<th style={th}>Bruto acum.</th>{!compacta && <><th style={th}>Amortización</th><th style={th}>Retención</th></>}<th style={th}>Neto a facturar</th></tr></thead>
+          <tbody>{filas.map(f => (
+            <tr key={f.n}><td style={{ ...td, textAlign: 'left', whiteSpace: 'nowrap' }}><b>EDP N°{f.n}</b> <span style={{ color: S.textFaint }}>{fmtFecha(f.fecha)}</span></td><td style={td}>{Math.round(f.kgFabricados).toLocaleString('es-CL')}</td>{!compacta && <td style={td}>{Math.round(f.kgMontados).toLocaleString('es-CL')}</td>}<td style={td}>{fmtMM(f.brutoAcumulado)}</td>{!compacta && <><td style={{ ...td, color: S.textSoft }}>−{fmtMM(f.amortizacion)}</td><td style={{ ...td, color: S.textSoft }}>−{fmtMM(f.retencion)}</td></>}<td style={{ ...td, fontWeight: 700, color: f.neto > 0 ? S.orangeDark : S.textFaint }}>{fmtMM(f.neto)}</td></tr>
+          ))}</tbody>
+        </table>
+      </div>
+      <Nota style={{ padding: '8px 12px' }}>Supone desfases de 7 días para pintura, 21 para montaje y 35 para intumescente y terminación respecto de la fabricación, al ritmo medido en los partes.{primero ? <> Primer EDP con monto positivo: <b style={{ color: S.text }}>N°{primero.n} · {fmtFecha(primero.fecha)}</b>.</> : ''}</Nota>
+    </Card>
   )
 }
 
@@ -162,7 +185,7 @@ export function PanelLibro({ datos, res, recargar, userId }) {
           const sinEfecto = res.plazo && res.plazo.sinEfecto.some(x => x.fecha === e.fecha && e.tipo === 'renov' && res.plazo.renovacion !== e.fecha)
           const vencida = a && a.estado === 'pend' && a.vence && a.vence < hoy
           return (
-            <div key={e.id} style={{ display: 'grid', gridTemplateColumns: '74px 1fr auto', gap: 12, padding: '10px 14px', borderBottom: '1px solid #EEF1F4', fontSize: 12.5, background: e.interno ? '#FBFBFC' : '#fff' }}>
+            <div key={e.id} style={{ display: 'grid', gridTemplateColumns: '74px 1fr auto', gap: 12, padding: '10px 14px', borderBottom: '1px solid ' + S.lineSoft, fontSize: 12.5, background: e.interno ? S.fog : S.paper }}>
               <div><div style={{ fontFamily: S.fontDisplay, fontWeight: 800, color: S.orangeDark }}>{fmtFecha(e.fecha).slice(0, 5)}</div><div style={{ fontSize: 10.5, color: S.textFaint }}>{String(e.fecha).slice(0, 4)}{e.hasta ? ' → ' + fmtFecha(e.hasta).slice(0, 5) : ''}</div></div>
               <div>
                 <div style={{ fontWeight: 600 }}>{e.titulo} {e.interno && <Pill tono="gris">interno</Pill>} {e.origen_ia && <Pill tono="azul">propuesto por IA</Pill>}</div>
@@ -211,7 +234,7 @@ export function PanelDocumentos({ datos, recargar }) {
           <div key={paso} style={{ marginBottom: 10 }}>
             <Eyebrow style={{ marginBottom: 4 }}>{paso}</Eyebrow>
             {docs.map(d => (
-              <div key={d.id} style={{ display: 'flex', gap: 10, alignItems: 'center', padding: '5px 0', borderBottom: '1px solid #EEF1F4', fontSize: 12.5 }}>
+              <div key={d.id} style={{ display: 'flex', gap: 10, alignItems: 'center', padding: '5px 0', borderBottom: '1px solid ' + S.lineSoft, fontSize: 12.5 }}>
                 <span style={{ flex: 1 }}>{d.url ? <a href={d.url} target="_blank" rel="noreferrer" style={{ color: S.orangeDark, fontWeight: 600, textDecoration: 'none' }}>{d.titulo}</a> : <b>{d.titulo}</b>}{d.descripcion && <span style={{ color: S.textSoft }}> · {d.descripcion}</span>}</span>
                 {d.interno ? <Pill tono="gris">interno</Pill> : <Pill tono="verde">cliente</Pill>}
                 <Btn tipo="s" onClick={() => run(() => api.borrarDocumento(d.id), 'Documento quitado')}>Quitar</Btn>
@@ -240,7 +263,7 @@ export function PanelRegistros({ datos }) {
     <Card title="Registros" right="cada parte diario y cada evento dejan su huella aquí" pad={false}>
       {(datos.registros || []).length === 0 && <Nota style={{ padding: 12 }}>Sin registros todavía.</Nota>}
       {(datos.registros || []).map(r => (
-        <div key={r.id} style={{ display: 'grid', gridTemplateColumns: '80px 1fr auto', gap: 10, padding: '7px 14px', borderBottom: '1px solid #EEF1F4', fontSize: 12.5 }}>
+        <div key={r.id} style={{ display: 'grid', gridTemplateColumns: '80px 1fr auto', gap: 10, padding: '7px 14px', borderBottom: '1px solid ' + S.lineSoft, fontSize: 12.5 }}>
           <b>{fmtFecha(r.fecha)}</b><span>{r.titulo}{r.detalle && <span style={{ color: S.textSoft }}> · {r.detalle}</span>}{r.respaldo && <span style={{ color: S.textFaint, fontSize: 11 }}> · {r.respaldo}</span>}</span>
           <span><Pill tono={r.origen === 'parte' ? 'naranja' : 'gris'}>{r.origen}</Pill>{r.interno && <Pill tono="gris" style={{ marginLeft: 4 }}>interno</Pill>}</span>
         </div>
@@ -283,7 +306,7 @@ export function PanelCarga({ datos, res, recargar, userId }) {
         </Card>
         <Card title="Formatos físicos">
           {formatos.map(([c, t, d]) => (
-            <div key={c} style={{ display: 'flex', gap: 10, alignItems: 'center', padding: '7px 0', borderBottom: '1px solid #EEF1F4', fontSize: 12.5 }}>
+            <div key={c} style={{ display: 'flex', gap: 10, alignItems: 'center', padding: '7px 0', borderBottom: '1px solid ' + S.lineSoft, fontSize: 12.5 }}>
               <div style={{ flex: 1 }}><b>{c} · {t}</b><div style={{ color: S.textSoft, fontSize: 11.5 }}>{d}</div></div>
               <a href="/avance/formatos-parte-diario-F01-F04.pdf" target="_blank" rel="noreferrer" style={{ textDecoration: 'none' }}><Pill tono="verde">PDF</Pill></a>
             </div>
@@ -294,10 +317,11 @@ export function PanelCarga({ datos, res, recargar, userId }) {
       <Card title={'Partes cargados (' + (datos.partes || []).length + ')'} right={res.ritmo ? <span>ritmo medido <b style={{ color: S.text }}>{res.ritmo.toLocaleString('es-CL', { maximumFractionDigits: 1 })} t/semana</b></span> : 'sin ritmo todavía'} pad={false}>
         {(datos.partes || []).length === 0 && <Nota style={{ padding: 12 }}>Todavía no hay partes. El avance de cada proceso sale solo de lo que cargues aquí.</Nota>}
         {(datos.partes || []).map(pt => { const pr = datos.procesos.find(x => x.id === pt.proceso_id); return (
-          <div key={pt.id} style={{ display: 'grid', gridTemplateColumns: '78px 48px 1fr auto', gap: 10, padding: '7px 14px', borderBottom: '1px solid #EEF1F4', fontSize: 12.5, alignItems: 'center' }}>
+          <div key={pt.id} style={{ display: 'grid', gridTemplateColumns: '78px 48px 1fr auto auto', gap: 10, padding: '7px 14px', borderBottom: '1px solid ' + S.lineSoft, fontSize: 12.5, alignItems: 'center' }}>
             <span>{fmtFecha(pt.fecha)}</span><b style={{ color: pr ? colorProceso(pr) : S.text, fontFamily: S.fontDisplay }}>{pr?.codigo}</b>
             <span><b>{Number(pt.cantidad).toLocaleString('es-CL')} {pr?.unidad}</b>{pt.zona && ' · ' + pt.zona}{pt.detalle && <span style={{ color: S.textSoft }}> · {pt.detalle}</span>}</span>
             <span style={{ color: S.textFaint, fontSize: 11 }}>{[pt.responsable, pt.n_parte].filter(Boolean).join(' · ')}</span>
+            <Btn tipo="s" title="Quita el parte: el avance del proceso se descuenta y queda registrado quién lo eliminó y el valor anterior" style={{ color: S.red }} onClick={() => { if (window.confirm('¿Eliminar este parte de ' + Number(pt.cantidad).toLocaleString('es-CL') + ' ' + (pr?.unidad || '') + ' del ' + fmtFecha(pt.fecha) + '? El avance de ' + (pr?.codigo || '') + ' se descuenta y queda registrado.')) run(() => api.eliminarParte(pt.id), 'Parte eliminado: el avance se descontó y quedó registrado') }}>Eliminar</Btn>
           </div>) })}
       </Card>
     </div>
@@ -331,7 +355,7 @@ export function PanelPropuestas({ datos, res, recargar, onActualizar, actualizan
       <Card title={<>Propuestas del sistema {props.length > 0 && <span style={{ background: S.orange, color: '#fff', borderRadius: 11, padding: '0 8px', fontSize: 11.5, marginLeft: 6 }}>{props.length}</span>}</>} right={<><span>nada se aplica hasta que lo confirmes</span><Msg m={msg} />{props.length > 1 && <Btn tipo="s" onClick={confirmarTodas}>Confirmar todas</Btn>}</>} pad={false}>
         {props.length === 0 && <Nota style={{ padding: 14 }}>No hay propuestas pendientes. Pulsa «Actualizar proyecto» para que el sistema relea la carpeta de Drive y los correos del cliente.</Nota>}
         {props.map(pr => { const [t, tono] = TIPO_PROP[pr.tipo] || ['', 'gris']; const enEd = ed && ed.id === pr.id; return (
-          <div key={pr.id} style={{ padding: '10px 16px', borderBottom: '1px solid #EEF1F4' }}>
+          <div key={pr.id} style={{ padding: '10px 16px', borderBottom: '1px solid ' + S.lineSoft }}>
             <div style={{ display: 'grid', gridTemplateColumns: '92px 1fr auto', gap: 12, alignItems: 'start' }}>
               <div style={{ fontSize: 11, color: S.textSoft }}><Eyebrow>{pr.origen}</Eyebrow><div style={{ wordBreak: 'break-all' }}>{String(pr.referencia || '').slice(0, 18)}</div><Pill tono={pr.confianza === 'alta' ? 'verde' : pr.confianza === 'baja' ? 'rojo' : 'ambar'} style={{ marginTop: 3 }}>{pr.confianza || 'media'}</Pill></div>
               <div style={{ fontSize: 12.5 }}><Pill tono={tono}>{t}</Pill> <b>{pr.titulo}</b>{pr.detalle && <div style={{ color: S.textSoft, marginTop: 2 }}>{pr.detalle}</div>}<div style={{ color: S.textFaint, fontSize: 11.5, marginTop: 2 }}>{resumenDatos(pr)}</div></div>
@@ -360,7 +384,7 @@ export function PanelPropuestas({ datos, res, recargar, onActualizar, actualizan
         </Card>
         <Card title="Últimas lecturas" pad={false}>
           {lecturas.length === 0 && <Nota style={{ padding: 12 }}>Todavía no se ha leído nada.</Nota>}
-          {lecturas.map(l => <div key={l.id} style={{ padding: '7px 14px', borderBottom: '1px solid #EEF1F4', fontSize: 12 }}><b>{new Date(l.inicio).toLocaleString('es-CL')}</b> · {l.drive_archivos} archivos · {l.correos} correos · <b>{l.propuestas} propuestas</b>{l.error && <div style={{ color: S.red }}>{l.error}</div>}{!l.fin && !l.error && <span style={{ color: S.textFaint }}> · en curso</span>}</div>)}
+          {lecturas.map(l => <div key={l.id} style={{ padding: '7px 14px', borderBottom: '1px solid ' + S.lineSoft, fontSize: 12 }}><b>{new Date(l.inicio).toLocaleString('es-CL')}</b> · {l.drive_archivos} archivos · {l.correos} correos · <b>{l.propuestas} propuestas</b>{l.error && <div style={{ color: S.red }}>{l.error}</div>}{!l.fin && !l.error && <span style={{ color: S.textFaint }}> · en curso</span>}</div>)}
         </Card>
       </div>
     </div>

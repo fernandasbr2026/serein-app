@@ -246,6 +246,8 @@ export default function Dashboard({ perfil, email, onLogout }) {
   // en su lista de módulos (la función de servidor aplica la misma regla).
   const gestionaUsuarios = _email === 'administracion@sereinspa.com' || !!(modulosPerfil && modulosPerfil.includes('USUARIOS'))
   if (gestionaUsuarios && !tabs.includes('USUARIOS')) tabs = [...tabs, 'USUARIOS']
+  // Avance de obra: además de gerencia, quien tenga perfil.avance_admin (Gerencia de Proyectos) lo ve y administra todas las OT.
+  if (perfil.avance_admin && !tabs.includes('AVANCE')) tabs = ORDEN_MODULOS.filter(c => tabs.includes(c) || c === 'AVANCE')
   // Recuerda la ultima pestana usada para que, si el panel se remonta por
   // algo ajeno (ej. un parpadeo de sesion al cambiar de pestana del navegador),
   // no caiga siempre en la primera pestana de la lista (que puede ser Asesor IA).
@@ -977,7 +979,7 @@ export default function Dashboard({ perfil, email, onLogout }) {
           <ProveedoresPagosModule pp={pp} setPp={setPp} gastos={fin.gastos || []} />
         ) : esModuloOC && puedeVer('ORDENES_COMPRA') ? (
           <OrdenesCompraModule pp={pp} setPp={setPp} ots={ots} />
-        ) : areaSel === 'AVANCE' && puedeVer('AVANCE') ? (
+        ) : areaSel === 'AVANCE' && (puedeVer('AVANCE') || perfil.avance_admin) ? (
           <Suspense fallback={<CargandoModulo />}><AvanceModule ots={ots} email={email} /></Suspense>
         ) : esModuloTraza && puedeVer('TRAZABILIDAD') ? (
           <Suspense fallback={<CargandoModulo />}><TrazabilidadModule cotizaciones={cotizaciones} ots={ots} setOts={setOts} ordenesCompra={pp.ocs || []} /></Suspense>

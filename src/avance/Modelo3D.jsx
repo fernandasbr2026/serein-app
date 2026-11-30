@@ -11,12 +11,13 @@
 import React, { useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
-import { S, Card, Btn, Nota, Aviso, COLOR_PARTIDA } from './ui.jsx'
+import { S, Card, Btn, Nota, Aviso } from './ui.jsx'
 import { fmtPct, fmtFecha } from './calc.js'
 import * as api from './api.js'
 
 export const GEOMETRIA_DEFECTO = { ejes: 12, sepEjes: 6, filas: [0, 6, 12, 18], altura: 9, entrepiso: 0, ala: 0, alaFilas: 6, prefijoEjes: 'A', nombreFilas: ['1', '2', '3', '4'] }
-const COLOR_PROC = { ING: '#9AA3AD', PER: '#B7791F', SUM: '#8FA3B8', COR: '#5A636E', ARM: '#D9600A', SOL: '#F77716', PIN: COLOR_PARTIDA.pin, MON: COLOR_PARTIDA.mon, INT: COLOR_PARTIDA.int, TER: COLOR_PARTIDA.ter }
+// Color por proceso (sección 4 de la maqueta): igual en cadena, tablas y 3D.
+export const COLOR_PROC = { ING: '#94A3B8', PER: '#A78BFA', SUM: '#2F6BFF', COR: '#7DD3FC', ARM: '#FDE047', SOL: '#E87722', PIN: '#0FB5A6', MON: '#A3E635', INT: '#FB7185', TER: '#FFFFFF' }
 const PENDIENTE = '#E2E7EC'
 const letra = (i, prefijo) => { const base = (prefijo || 'A').charCodeAt(0) - 65; let n = base + i, s = ''; do { s = String.fromCharCode(65 + (n % 26)) + s; n = Math.floor(n / 26) - 1 } while (n >= 0); return s }
 const CADENA = { pedestal: ['PER'], montaje: ['SUM', 'COR', 'ARM', 'SOL', 'PIN', 'MON', 'INT', 'TER'], fab: ['SUM', 'COR', 'ARM', 'SOL', 'PIN'] }
@@ -199,7 +200,7 @@ export default function Modelo3D({ datos, res, geometria, onGuardarGeometria, on
         </div>
       </Card>
       <Nota>{fuente === 'ifc'
-        ? 'Modelo real leído del IFC. Cada pieza toma el color del proceso que la alcanzó según el avance registrado, repartido a lo largo del frente de la obra. Puedes reemplazarlo cuando Tekla emita una revisión nueva.'
+        ? 'Modelo real leído del IFC. Avance distribuido por frente, no pieza a pieza: cada pieza toma el color del último proceso que alcanzó su posición a lo largo del frente de la obra, hasta que los partes se carguen por marca o zona. Puedes reemplazarlo cuando Tekla emita una revisión nueva.'
         : 'Modelo preliminar: la geometría la defines tú (botón «Geometría»); el color de cada pieza sigue el avance real de los procesos. Sube el IFC exportado de Tekla («Subir IFC») y cada pieza real tomará el lugar de estas.'}</Nota>
     </div>
   )

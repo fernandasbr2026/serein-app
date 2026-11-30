@@ -8,7 +8,8 @@
 import React from 'react'
 import { SEREIN } from '../theme-serein.js'
 
-export const S = SEREIN
+// Tokens del módulo: los del ERP más los que faltaban (papel y línea suave) para no dejar colores sueltos en el JSX.
+export const S = { ...SEREIN, paper: '#FFFFFF', lineSoft: '#EEF1F4', fontMono: "'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" }
 // Un color por partida contractual (identidad), nunca por rango.
 export const COLOR_PARTIDA = { prov: '#D9600A', mon: '#2A5FB0', pin: '#0F9BA8', int: '#7A4FB5', ter: '#1B9E5D' }
 export const COLOR_PARTIDA_SUAVE = { prov: '#FDECDD', mon: '#E7EFFB', pin: '#E3F5F7', int: '#EFE8F8', ter: '#E6F7EE' }
