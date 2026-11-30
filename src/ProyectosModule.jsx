@@ -17,7 +17,9 @@ import * as XLSX from 'xlsx'
 // Cotizador de Proyectos visible solo para estos correos (el resto ve la gestion normal de OT)
 const COTIZADOR_PROY_EMAILS = ['administracion@sereinspa.com', 'mario@sereinspa.com']
 // Engancha una factura de Proyectos a su OT comparando los números (≥3 dígitos) de OT/OC
-const _toks = x => (String(x || '').match(/\d{3,}/g) || [])
+// Identificadores de OT/OC: el número completo con su sufijo si lo tiene («878», «878-2», «603»).
+// Antes se comparaban solo los dígitos, y «878-2» heredaba las facturas de la «878» (2026-11-30).
+const _toks = x => (String(x || '').toUpperCase().match(/\d{3,}(?:-\d+)?/g) || [])
 const otMatch = (p, f) => { const pt = new Set([..._toks(p.ot), ..._toks(p.oc)]); return [..._toks(f.ot), ..._toks(f.oc)].some(t => pt.has(t)) }
 // Las facturas reales llegan solas desde el Libro de Ventas (calzando por
 // N° de OT/OC). Además de esas, cada proyecto puede tener facturas
