@@ -13,7 +13,7 @@ import React, { useState, useEffect, useMemo, useCallback, lazy, Suspense } from
 import { Bell, Plus, RefreshCw, Eye, Columns2, PanelLeft, Upload, MessageSquare, Share2, ArrowLeft, Search, FileText, Copy, Mail, Link2 } from 'lucide-react'
 import * as api from './api.js'
 import { resumenOT, fmtPct, fmtCLP, fmtMM, fmtFecha, hoyISO, sumarDias, dias, planGlobal, avancePorZona, PLANTILLA_PROCESOS, PARTIDAS, PARTIDAS_NOMBRE } from './calc.js'
-import { S, Card, Eyebrow, Pill, Btn, inp, Campo, Nota, Aviso, Switch, Luz, Estanque, Barras, Dona, Curva, Kpi, TabsNum, colorProceso, COLOR_PARTIDA } from './ui.jsx'
+import { S, Card, Eyebrow, Pill, Btn, inp, Campo, Nota, Aviso, Switch, Luz, Estanque, Barras, Dona, Curva, Kpi, TabsNum, colorProceso, COLOR_PARTIDA, EstilosMaqueta, useFuentesMaqueta } from './ui.jsx'
 import VistaCliente from './VistaCliente.jsx'
 import { PanelProcesos, PanelEDP, PanelLibro, PanelDocumentos, PanelRegistros, PanelCarga, PanelPropuestas } from './AvancePaneles.jsx'
 import { informeAvance, informeEDP } from './informes.js'
@@ -42,6 +42,7 @@ export default function AvanceModule({ ots: otsERP = [], email }) {
   const [ultimoResultado, setUltimoResultado] = useState(null)
   const [chat, setChat] = useState(false)
 
+  useFuentesMaqueta()
   useEffect(() => { api.usuarioActual().then(u => setUserId(u?.id || null)) }, [])
   const cargarLista = useCallback(async () => {
     try { const rows = await api.listaOts(); setLista(rows); setError(''); return rows } catch (e) { setError(api.errorLegible(e)); return [] } finally { setCargando(false) }
@@ -81,15 +82,15 @@ export default function AvanceModule({ ots: otsERP = [], email }) {
   const nPropuestas = (datos?.propuestas || []).length
   const tabs = TABS.map(t => ({ ...t, n: t.id === 'libro' ? pendientesCliente : t.id === 'propuestas' ? nPropuestas : 0 }))
 
-  if (cargando) return <div style={{ padding: 28, color: S.textFaint, fontSize: 13 }}>Cargando módulo de avance…</div>
+  if (cargando) return <div className="av-raiz" style={{ padding: 28, color: S.textFaint, fontSize: 13, minHeight: '60vh', fontFamily: S.fontMono }}><EstilosMaqueta />▸ Enlace con el módulo de avance…</div>
 
   // ---------- Lista de todas las OT (E1) ----------
   if (!otId) {
     return (
-      <div style={{ padding: '18px 22px 40px', fontFamily: S.fontBody, color: S.text }}>
-        <style>{'@keyframes girar{to{transform:rotate(360deg)}}'}</style>
+      <div className="av-raiz av-vista" style={{ padding: '20px 22px 60px', fontFamily: S.fontBody, color: S.text, minHeight: '100%', borderRadius: 4 }}>
+        <EstilosMaqueta /><style>{'@keyframes girar{to{transform:rotate(360deg)}}'}</style>
         <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap' }}>
-          <div><Eyebrow>SEREIN · Control de obra</Eyebrow><div style={{ fontFamily: S.fontDisplay, fontWeight: 800, fontSize: 22, marginTop: 2 }}>Proyectos en avance</div></div>
+          <div><Eyebrow>SEREIN · Control de obra</Eyebrow><div style={{ fontFamily: S.fontDisplay, fontWeight: 800, fontSize: 30, marginTop: 4, letterSpacing: '.04em', textTransform: 'uppercase', lineHeight: 1 }}>Proyectos <span style={{ color: S.orange }}>en avance</span></div></div>
           <Btn tipo="p" onClick={() => setWizard(true)}><Plus size={13} /> Nueva OT</Btn>
         </div>
         {error && <div style={{ marginTop: 12 }}><Aviso>{error}</Aviso></div>}
@@ -105,14 +106,16 @@ export default function AvanceModule({ ots: otsERP = [], email }) {
       <div style={{ minWidth: 0 }}>
         <button onClick={volver} style={{ border: 0, background: 'none', padding: 0, color: S.textSoft, fontSize: 12, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 5, fontFamily: S.fontBody }}><ArrowLeft size={13} /> Todas las OT</button>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 4, flexWrap: 'wrap' }}>
-          <div style={{ fontFamily: S.fontDisplay, fontWeight: 800, fontSize: 20, lineHeight: 1.1 }}><span style={{ color: S.orange }}>{datos?.ot?.codigo}</span> · {datos?.ot?.nombre}</div>
+          <div style={{ fontFamily: S.fontDisplay, fontWeight: 800, fontSize: 26, lineHeight: 1, letterSpacing: '.04em', textTransform: 'uppercase' }}><span style={{ color: S.orange }}>{datos?.ot?.codigo}</span> · {datos?.ot?.nombre}</div>
           {datos?.ot && (datos.ot.portal_publicado ? <Pill tono="verde">portal publicado</Pill> : <Pill tono="gris">portal sin publicar</Pill>)}
           {datos?.ot?.terminada && <Pill tono="azul">terminada</Pill>}
         </div>
         {datos?.ot && res && (
-          <div style={{ color: S.textSoft, fontSize: 12.5, marginTop: 6 }}>
-            {datos.ot.cliente || 'Sin cliente'} · inicio vigente <b style={{ color: S.text }}>{fmtFecha(res.plazo?.inicio)}</b> · término vigente <b style={{ color: S.text }}>{fmtFecha(res.plazo?.termino)}</b> · día <b style={{ color: S.text }}>{res.plazo?.diaActual ?? '—'} de {datos.ot.plazo_dias}</b>
-            <span style={{ marginLeft: 10, color: S.green, fontWeight: 600 }}>● enlace activo</span> <span style={{ color: S.textFaint }}>{ultima ? ultima.toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' }) : ''}</span>
+          <div style={{ display: 'flex', flexWrap: 'wrap', border: '1px solid ' + S.line, background: S.panel2 + 'CC', marginTop: 10, width: 'fit-content', maxWidth: '100%' }}>
+            {[['Cliente', datos.ot.cliente || 'Sin cliente'], ['Inicio vigente', fmtFecha(res.plazo?.inicio)], ['Término vigente', fmtFecha(res.plazo?.termino)], ['Día', (res.plazo?.diaActual ?? '—') + ' de ' + datos.ot.plazo_dias], ['Alcance', Number(datos.ot.kg_contrato || 0).toLocaleString('es-CL') + ' kg']].map(([k, v]) => (
+              <span key={k} style={{ display: 'flex', flexDirection: 'column', gap: 3, padding: '7px 14px 8px', borderRight: '1px solid ' + S.line, fontFamily: S.fontDisplay, fontSize: 9, letterSpacing: '.2em', color: S.textFaint, textTransform: 'uppercase' }}>{k}<b style={{ fontFamily: S.fontMono, fontSize: 12.5, letterSpacing: '.02em', color: S.text, fontWeight: 500, textTransform: 'none' }}>{v}</b></span>
+            ))}
+            <span style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 14px', fontFamily: S.fontMono, fontSize: 11 }}><span className="av-enlace"><i />ENLACE ACTIVO</span><span style={{ color: S.textFaint }}>{ultima ? ultima.toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' }) : ''}</span></span>
           </div>
         )}
       </div>
@@ -124,11 +127,11 @@ export default function AvanceModule({ ots: otsERP = [], email }) {
           <Btn disabled={!datos?.ot} onClick={() => datos?.ot && res && informeAvance({ datos, res, version: 'cliente' })} title="Informe de avance en PDF tal como lo ve el cliente"><FileText size={13} /> Informe cliente</Btn>
           <Btn onClick={() => setTab('carga')}><Upload size={13} /> Cargar avance</Btn>
           <Btn tipo={chat ? 'p' : undefined} disabled={!datos?.ot} onClick={() => setChat(v => !v)} title="Pregunta en lenguaje natural sobre la OT; los cambios que pidas quedan como propuestas"><MessageSquare size={13} /> Chat</Btn>
-          <Btn onClick={() => setTab('libro')} style={{ position: 'relative' }}><Bell size={13} /> Alertas{alertasNoLeidas > 0 && <span style={{ background: S.red, color: '#fff', borderRadius: 10, fontSize: 10.5, padding: '0 6px', marginLeft: 2 }}>{alertasNoLeidas}</span>}</Btn>
+          <Btn onClick={() => setTab('libro')} style={{ position: 'relative' }}><Bell size={13} /> Alertas{alertasNoLeidas > 0 && <span style={{ background: S.red, color: '#fff', borderRadius: 10, fontSize: 10, padding: '0 6px', marginLeft: 2, fontFamily: S.fontMono, boxShadow: '0 0 10px ' + S.red }}>{alertasNoLeidas}</span>}</Btn>
         </div>
-        <div style={{ display: 'inline-flex', border: '1px solid ' + S.line, borderRadius: 8, overflow: 'hidden', background: S.paper }}>
+        <div style={{ display: 'inline-flex', border: '1px solid ' + S.line }}>
           {[['interna', 'Interna', PanelLeft], ['ambas', 'Lado a lado', Columns2], ['cliente', 'Cliente', Eye]].map(([v, t, I]) => (
-            <button key={v} onClick={() => setVista(v)} style={{ border: 0, padding: '6px 12px', fontSize: 11.5, fontWeight: 700, letterSpacing: '.05em', textTransform: 'uppercase', fontFamily: S.fontDisplay, display: 'flex', gap: 6, alignItems: 'center', cursor: 'pointer', background: vista === v ? S.orange : 'transparent', color: vista === v ? '#fff' : S.textSoft }}><I size={12} /> {t}</button>
+            <button key={v} onClick={() => setVista(v)} style={{ border: 0, padding: '6px 12px', fontSize: 11, fontWeight: 600, letterSpacing: '.14em', textTransform: 'uppercase', fontFamily: S.fontDisplay, display: 'flex', gap: 6, alignItems: 'center', cursor: 'pointer', background: vista === v ? S.orange : 'transparent', color: vista === v ? S.onOrange : S.textFaint }}><I size={12} /> {t}</button>
           ))}
         </div>
       </div>
@@ -136,9 +139,9 @@ export default function AvanceModule({ ots: otsERP = [], email }) {
   )
 
   return (
-    <div style={{ padding: '18px 22px 40px', fontFamily: S.fontBody, color: S.text }}>
+    <div className="av-raiz" style={{ padding: '20px 22px 60px', fontFamily: S.fontBody, color: S.text, minHeight: '100%', borderRadius: 4 }}>
+      <EstilosMaqueta /><style>{'@keyframes girar{to{transform:rotate(360deg)}}'}</style>
       {cabecera}
-      <style>{'@keyframes girar{to{transform:rotate(360deg)}}'}</style>
       {error && <div style={{ marginTop: 12 }}><Aviso>{error}</Aviso></div>}
       {ultimoResultado && tab !== 'propuestas' && <div style={{ marginTop: 12 }}><Aviso tono={ultimoResultado.ok ? 'verde' : 'rojo'}>{ultimoResultado.texto}</Aviso></div>}
       {datos?.ot && res && (
@@ -163,7 +166,7 @@ export default function AvanceModule({ ots: otsERP = [], email }) {
             {vista !== 'interna' && (
               <div style={{ position: vista === 'ambas' ? 'sticky' : 'static', top: 12, maxWidth: vista === 'cliente' ? 720 : 'none', margin: vista === 'cliente' ? '0 auto' : 0, width: '100%' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 8 }}><span style={{ fontFamily: S.fontDisplay, fontWeight: 800, fontSize: 14 }}>Cliente · solo ve y responde</span><Nota>{datos.ot.portal_publicado ? 'así lo ve hoy' : 'así lo verá cuando publiques'}</Nota></div>
-                <div style={{ background: S.ink, borderRadius: 18, padding: 12, boxShadow: S.shadowMd }}><VistaCliente datos={datos} resumen={res} modo="preview" usuario={datos.ot.cliente} /></div>
+                <div style={{ border: '1px solid ' + S.orange, padding: 10, boxShadow: S.shadowMd, background: S.bg }}><VistaCliente datos={datos} resumen={res} modo="preview" usuario={datos.ot.cliente} /></div>
                 <Nota style={{ marginTop: 8 }}><b style={{ color: S.text }}>La separación la hace la base de datos</b>, no la pantalla: el cliente recibe solo lo publicado y nada marcado interno, aunque conozca la dirección.</Nota>
               </div>
             )}
@@ -194,7 +197,7 @@ function ListaOTs({ lista, onAbrir, onNueva }) {
     if (!texto) return true
     return [x.ot.codigo, x.ot.nombre, x.ot.cliente].some(v => String(v || '').toLowerCase().includes(texto))
   })
-  const F = ({ k, t }) => <button onClick={() => setFiltro(k)} style={{ border: '1px solid ' + (filtro === k ? S.orange : S.line), background: filtro === k ? S.orangeSoft : S.paper, color: filtro === k ? S.orangeDark : S.textSoft, borderRadius: 20, padding: '4px 11px', fontSize: 11.5, fontWeight: 600, cursor: 'pointer', fontFamily: S.fontBody }}>{t}</button>
+  const F = ({ k, t }) => <button onClick={() => setFiltro(k)} style={{ border: '1px solid ' + (filtro === k ? S.orange : S.line), background: filtro === k ? S.orange : 'transparent', color: filtro === k ? S.onOrange : S.textFaint, padding: '5px 12px', fontSize: 11, fontWeight: 600, letterSpacing: '.14em', textTransform: 'uppercase', cursor: 'pointer', fontFamily: S.fontDisplay }}>{t}</button>
   return (
     <div style={{ marginTop: 14 }}>
       <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -218,7 +221,7 @@ function ListaOTs({ lista, onAbrir, onNueva }) {
           const pend = Number(x.alertas_pendientes || 0) + Number(x.aprobaciones_pendientes || 0) + Number(x.propuestas_pendientes || 0)
           return (
             <div key={o.id} role="button" tabIndex={0} onClick={() => onAbrir(o.id)} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onAbrir(o.id) } }}
-              style={{ background: S.paper, border: '1px solid ' + S.line, borderRadius: S.radius, boxShadow: S.shadow, padding: '14px 16px', cursor: 'pointer', display: 'flex', flexDirection: 'column', gap: 10, opacity: o.terminada ? .75 : 1 }}>
+              className="av-panel av-fila" style={{ padding: '14px 16px', cursor: 'pointer', display: 'flex', flexDirection: 'column', gap: 10, opacity: o.terminada ? .75 : 1, animationDelay: (visibles.indexOf(x) * 60) + 'ms' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, alignItems: 'flex-start' }}>
                 <div style={{ minWidth: 0 }}>
                   <div style={{ fontFamily: S.fontDisplay, fontWeight: 800, fontSize: 16, lineHeight: 1.15 }}><span style={{ color: S.orange }}>{o.codigo}</span> · {o.nombre}</div>
@@ -230,9 +233,9 @@ function ListaOTs({ lista, onAbrir, onNueva }) {
                 </div>
               </div>
               <div style={{ display: 'flex', gap: 14, alignItems: 'center' }}>
-                <div style={{ fontFamily: S.fontDisplay, fontWeight: 800, fontSize: 28, lineHeight: 1 }}>{r ? fmtPct(r.real) : '—'}</div>
+                <div style={{ fontFamily: S.fontDisplay, fontWeight: 800, fontSize: 30, lineHeight: 1, color: S.orange, textShadow: '0 0 18px #E8772288', fontVariantNumeric: 'tabular-nums' }}>{r ? fmtPct(r.real) : '—'}</div>
                 <div style={{ flex: 1 }}>
-                  <div style={{ height: 8, background: S.fog2, borderRadius: 4, overflow: 'hidden' }}><div style={{ height: '100%', width: Math.round((r?.real || 0) * 100) + '%', background: S.orange }} /></div>
+                  <div style={{ height: 8, background: S.fog2, overflow: 'hidden', WebkitMask: 'repeating-linear-gradient(90deg,#000 0 5px,transparent 5px 7px)', mask: 'repeating-linear-gradient(90deg,#000 0 5px,transparent 5px 7px)' }}><div style={{ height: '100%', width: Math.round((r?.real || 0) * 100) + '%', background: S.orange }} /></div>
                   <div style={{ fontSize: 11, color: S.textFaint, marginTop: 4 }}>programa a hoy {r ? fmtPct(r.plan) : '—'}</div>
                 </div>
               </div>
@@ -276,7 +279,7 @@ function PanelComando({ datos, res, recargar, irA }) {
       {res.sinPartesDesde && <Aviso tono="naranja">Sin partes desde el {fmtFecha(res.sinPartesDesde)} ({res.diasSinPartes} días). El ritmo medido se mantiene en {ritmoTxt}: carga los partes de taller para que la proyección vuelva a moverse.</Aviso>}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12 }}>
         <Kpi acento l="Avance físico" v={fmtPct(res.real)} s={'programa a hoy ' + fmtPct(res.plan) + ' · ' + (res.real >= res.plan ? '+' : '') + ((res.real - res.plan) * 100).toLocaleString('es-CL', { maximumFractionDigits: 1 }) + ' pts'}>
-          <div style={{ marginTop: 8 }}><Barras datos={res.procesos.map(p => ({ l: p.codigo, v: p.avance, t: fmtPct(p.avance) }))} color="rgba(255,255,255,.9)" alto={40} /></div>
+          <div style={{ marginTop: 8 }}><Barras datos={res.procesos.map(p => ({ l: p.codigo, v: p.avance, t: fmtPct(p.avance), color: colorProceso(p) }))} alto={40} /></div>
         </Kpi>
         <Kpi l="Plazo" v={res.plazo ? res.plazo.diaActual + ' / ' + ot.plazo_dias : '—'} s={res.plazo ? 'días · término ' + fmtFecha(res.plazo.termino) + (res.plazo.renovacion ? ' · renovado' : '') : 'falta el inicio'} />
         <Kpi l="Ritmo medido" v={ritmoTxt} s={res.sinPartesDesde ? 'sin partes desde ' + fmtFecha(res.sinPartesDesde) : res.ritmoRequerido && Number.isFinite(res.ritmoRequerido) ? 'necesario ' + res.ritmoRequerido.toLocaleString('es-CL', { maximumFractionDigits: 1 }) + ' t/sem' : 'se mide con los partes'} />
@@ -287,8 +290,8 @@ function PanelComando({ datos, res, recargar, irA }) {
       <Card title="Cadena de procesos" right={<Btn tipo="s" onClick={() => irA('procesos')}>Editar procesos →</Btn>}>
         <div style={{ display: 'grid', gridTemplateColumns: `repeat(${Math.max(1, datos.procesos.length)}, 1fr)`, gap: 6 }}>
           {res.procesos.map((rp, i) => { const p = datos.procesos[i]; const col = colorProceso(p); return (
-            <div key={p.id} style={{ textAlign: 'center', borderTop: '3px solid ' + col, background: S.fog, borderRadius: 8, padding: '7px 3px 6px', position: 'relative' }}>
-              {i < datos.procesos.length - 1 && <span style={{ position: 'absolute', right: -7, top: 12, color: S.textFaint }}>›</span>}
+            <div key={p.id} className="av-fila" style={{ textAlign: 'center', border: '1px solid ' + S.line, borderTop: '2px solid ' + col, background: S.panel2, padding: '7px 3px 6px', position: 'relative', animationDelay: (i * 50) + 'ms' }}>
+              {i < datos.procesos.length - 1 && <span style={{ position: 'absolute', right: -8, top: 14, width: 6, height: 6, borderTop: '1.5px solid ' + S.textSoft, borderRight: '1.5px solid ' + S.textSoft, transform: 'rotate(45deg)', zIndex: 2 }} />}
               <div style={{ fontFamily: S.fontDisplay, fontWeight: 800, color: col, fontSize: 12 }}>{p.codigo}</div>
               <div style={{ display: 'flex', justifyContent: 'center' }}><Estanque p={rp} plan={res.plazo ? Math.max(0, Math.min(1, (dias(sumarDias(rp.planInicio, res.plazo.desplazamiento), hoy)) / Math.max(1, dias(rp.planInicio, rp.planFin)))) : 0} color={col} alto={86} /></div>
               <div style={{ fontFamily: S.fontDisplay, fontWeight: 800, fontSize: 13 }}>{fmtPct(rp.avance)}</div>
@@ -300,7 +303,7 @@ function PanelComando({ datos, res, recargar, irA }) {
       <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: 14 }}>
         <Card title="Curva de avance · programa (gris) vs. real (naranja)" right={res.plazo ? 'del ' + fmtFecha(res.plazo.inicio) + ' al ' + fmtFecha(res.plazo.termino) : ''}>
           <Curva puntos={curva} alto={120} />
-          <div style={{ display: 'flex', gap: 14, marginTop: 6, fontSize: 11, color: S.textSoft }}><span><i style={{ display: 'inline-block', width: 14, height: 2, background: S.fog2, verticalAlign: 'middle', marginRight: 5 }} />programa</span><span><i style={{ display: 'inline-block', width: 14, height: 3, background: S.orange, verticalAlign: 'middle', marginRight: 5 }} />real</span><span style={{ marginLeft: 'auto' }}>índice de cumplimiento {res.spi.toLocaleString('es-CL', { maximumFractionDigits: 2 })}</span></div>
+          <div style={{ display: 'flex', gap: 14, marginTop: 6, fontSize: 11, color: S.textSoft }}><span><i style={{ display: 'inline-block', width: 14, height: 2, background: S.plan, verticalAlign: 'middle', marginRight: 5 }} />programa</span><span><i style={{ display: 'inline-block', width: 14, height: 3, background: S.orange, verticalAlign: 'middle', marginRight: 5 }} />real</span><span style={{ marginLeft: 'auto' }}>índice de cumplimiento {res.spi.toLocaleString('es-CL', { maximumFractionDigits: 2 })}</span></div>
         </Card>
         <Card title="Plazo consumido" right={res.plazo?.diasDetencion ? res.plazo.diasDetencion + ' días de detención' : null}>
           <div style={{ display: 'flex', gap: 14, alignItems: 'center' }}>
@@ -313,16 +316,16 @@ function PanelComando({ datos, res, recargar, irA }) {
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
         <Card title="Alertas y pendientes" right={<><Btn tipo="s" disabled={enviandoCorreo} title="Manda por correo a Gerencia las alertas críticas y los avisos que aún no se enviaron (el cron lo hace solo cada hora)" onClick={async () => { setEnviandoCorreo(true); setMsgCorreo(''); try { const r = await api.enviarAlertasCorreo(); setMsgCorreo(r.correos ? r.correos + ' correo' + (r.correos === 1 ? '' : 's') + ' enviado' + (r.correos === 1 ? '' : 's') + ' (' + r.enviadas + ' alertas)' : 'Nada pendiente de enviar' + (r.creadas ? ' · ' + r.creadas + ' alerta(s) de vencimiento creadas' : '') + (r.actualizadas ? ' · ' + r.actualizadas + ' actualizada(s)' : '')) } catch (e) { setMsgCorreo('ERROR: ' + api.errorLegible(e)) } finally { setEnviandoCorreo(false); recargar() } }}>{enviandoCorreo ? 'Enviando…' : 'Enviar avisos ahora'}</Btn><Btn tipo="s" onClick={() => irA('libro')}>Libro de obra →</Btn></>}>
           {msgCorreo && <div style={{ fontSize: 11.5, color: msgCorreo.startsWith('ERROR') ? S.red : S.green, marginBottom: 6 }}>{msgCorreo}</div>}
-          {(datos.propuestas || []).length > 0 && <div onClick={() => irA('propuestas')} style={{ cursor: 'pointer', marginBottom: 8, padding: '9px 12px', border: '1px solid ' + S.orange, background: S.orangeSoft, borderRadius: 8, fontSize: 12.5 }}><b>{datos.propuestas.length} propuesta{datos.propuestas.length === 1 ? '' : 's'} del sistema</b> esperan tu confirmación · ver →</div>}
+          {(datos.propuestas || []).length > 0 && <div onClick={() => irA('propuestas')} style={{ cursor: 'pointer', marginBottom: 8, padding: '9px 12px', border: '1px solid ' + S.orange, background: S.orangeSoft, fontSize: 12.5, boxShadow: '0 0 18px #E8772222' }}><b>{datos.propuestas.length} propuesta{datos.propuestas.length === 1 ? '' : 's'} del sistema</b> esperan tu confirmación · ver →</div>}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
             {pendientes.map(a => { const vencida = a.vence && a.vence < hoy; return (
-              <div key={a.id} style={{ display: 'flex', gap: 10, alignItems: 'flex-start', padding: '8px 10px', border: '1px solid ' + S.line, borderRadius: 8 }}>
-                <span style={{ width: 4, alignSelf: 'stretch', borderRadius: 2, background: vencida ? S.red : '#B7791F' }} />
+              <div key={a.id} style={{ display: 'flex', gap: 10, alignItems: 'flex-start', padding: '8px 10px', border: '1px solid ' + S.line, background: S.panel2 }}>
+                <span style={{ width: 4, alignSelf: 'stretch', borderRadius: 2, background: vencida ? S.red : S.amber, boxShadow: '0 0 8px ' + (vencida ? S.red : S.amber) }} />
                 <div style={{ fontSize: 12 }}>{vencida ? 'Vencida: ' : 'Esperando al cliente: '}<b>{a.libro_obra?.titulo || a.clase}</b><div style={{ color: S.textFaint, fontSize: 11 }}>{a.vence ? 'respuesta hasta ' + fmtFecha(a.vence) + (vencida ? ' · ' + dias(a.vence, hoy) + ' días de atraso del cliente' : '') : 'sin plazo'}</div></div>
               </div>) })}
             {alertas.map(a => (
-              <div key={a.id} style={{ display: 'flex', gap: 10, alignItems: 'flex-start', padding: '8px 10px', border: '1px solid ' + S.line, borderRadius: 8, opacity: a.leida ? .6 : 1 }}>
-                <span style={{ width: 4, alignSelf: 'stretch', borderRadius: 2, background: a.nivel === 'critico' ? S.red : a.nivel === 'aviso' ? '#B7791F' : S.green }} />
+              <div key={a.id} style={{ display: 'flex', gap: 10, alignItems: 'flex-start', padding: '8px 10px', border: '1px solid ' + S.line, background: S.panel2, opacity: a.leida ? .6 : 1 }}>
+                <span style={{ width: 4, alignSelf: 'stretch', borderRadius: 2, background: a.nivel === 'critico' ? S.red : a.nivel === 'aviso' ? S.amber : S.green, boxShadow: '0 0 8px ' + (a.nivel === 'critico' ? S.red : a.nivel === 'aviso' ? S.amber : S.green) }} />
                 <div style={{ fontSize: 12, flex: 1 }}>{a.titulo}{a.cuerpo && <div style={{ color: S.textSoft }}>{a.cuerpo}</div>}<div style={{ color: S.textFaint, fontSize: 11 }}>{new Date(a.actualizado_en || a.creado_en).toLocaleString('es-CL')}{a.correo_enviado ? ' · correo enviado' : ''}</div></div>
                 {!a.leida && <Btn tipo="s" onClick={async () => { await api.marcarAlertaLeida(a.id); recargar() }}>Leída</Btn>}
               </div>
@@ -335,7 +338,7 @@ function PanelComando({ datos, res, recargar, irA }) {
             {zonas.length === 0 ? <Nota>Cuando cargues partes con zona o eje, aquí verás cuánto lleva cada una, proceso por proceso.</Nota> : (
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: 8 }}>
                 {zonas.map(z => (
-                  <div key={z.zona} style={{ border: '1px solid ' + S.line, borderRadius: 8, padding: '8px 10px', background: S.fog }}>
+                  <div key={z.zona} style={{ border: '1px solid ' + S.line, padding: '8px 10px', background: S.panel2 }}>
                     <b style={{ fontFamily: S.fontDisplay }}>{z.zona}</b>
                     <div style={{ marginTop: 4, display: 'flex', flexDirection: 'column', gap: 2 }}>
                       {z.procesos.map(p => <div key={p.codigo} style={{ fontSize: 11, color: S.textSoft, display: 'flex', justifyContent: 'space-between', gap: 6 }}><span style={{ fontFamily: S.fontDisplay, fontWeight: 700, color: colorProceso(datos.procesos.find(x => x.codigo === p.codigo) || {}) }}>{p.codigo}</span><span>{p.cantidad.toLocaleString('es-CL', { maximumFractionDigits: 1 })} {p.unidad}</span></div>)}
@@ -438,7 +441,7 @@ function PanelConfig({ datos, res, recargar, otsERP, onCompartir }) {
         {perfiles.length === 0 ? <Nota>No pude leer la lista de usuarios del ERP.</Nota> : (
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))', gap: 8 }}>
             {perfiles.filter(p => !['subcontrato', 'taller_externo', 'cliente'].includes(p.tipo || '')).map(p => { const m = miembroDe(p.id); return (
-              <div key={p.id} style={{ display: 'flex', gap: 8, alignItems: 'center', border: '1px solid ' + S.line, borderRadius: 8, padding: '6px 10px', fontSize: 12 }}>
+              <div key={p.id} style={{ display: 'flex', gap: 8, alignItems: 'center', border: '1px solid ' + S.line, padding: '6px 10px', fontSize: 12, background: S.panel2 }}>
                 <span style={{ flex: 1 }}>{p.nombre || p.id}<div style={{ fontSize: 10.5, color: S.textFaint }}>{p.tipo || 'interno'}</div></span>
                 <select value={m?.rol || ''} onChange={e => run(() => api.fijarMiembro(ot.id, p.id, e.target.value), 'Acceso actualizado')} style={{ ...inp, width: 'auto', padding: '3px 6px' }}><option value="">sin acceso</option><option value="operador">operador</option><option value="admin">admin</option></select>
               </div>) })}
@@ -479,11 +482,11 @@ function NuevaOT({ otsERP, onCerrar, onCreada }) {
   }
   const g3 = { display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10 }
   return (
-    <div onClick={onCerrar} style={{ position: 'fixed', inset: 0, background: 'rgba(16,19,21,.55)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
-      <div onClick={e => e.stopPropagation()} style={{ background: S.paper, borderRadius: 14, width: 'min(860px, 100%)', maxHeight: '92vh', overflow: 'auto', boxShadow: S.shadowMd, fontFamily: S.fontBody, color: S.text }}>
+    <div onClick={onCerrar} style={{ position: 'fixed', inset: 0, background: '#0B0B0Aeb', backdropFilter: 'blur(8px)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+      <div onClick={e => e.stopPropagation()} className="av-raiz" style={{ background: S.panel, border: '1px solid ' + S.orange, width: 'min(860px, 100%)', maxHeight: '92vh', overflow: 'auto', boxShadow: S.shadowMd, fontFamily: S.fontBody, color: S.text, backgroundImage: 'none' }}>
         <div style={{ padding: '16px 22px', borderBottom: '1px solid ' + S.line, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div><Eyebrow>Nueva OT en el módulo de avance</Eyebrow><div style={{ fontFamily: S.fontDisplay, fontWeight: 800, fontSize: 18 }}>{pasos[paso]}</div></div>
-          <div style={{ display: 'flex', gap: 6 }}>{pasos.map((p, i) => <span key={p} style={{ width: 26, height: 26, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: S.fontDisplay, fontWeight: 800, fontSize: 12, background: i === paso ? S.orange : i < paso ? S.ink : S.fog2, color: i <= paso ? '#fff' : S.textSoft }}>{i + 1}</span>)}</div>
+          <div style={{ display: 'flex', gap: 6 }}>{pasos.map((p, i) => <span key={p} style={{ padding: '4px 9px', border: '1px solid ' + (i === paso ? S.orange : i < paso ? '#46EFA055' : S.line), fontFamily: S.fontMono, fontWeight: 600, fontSize: 10, color: i === paso ? S.orange : i < paso ? S.green : S.textFaint }}>{i + 1} · {p.toUpperCase()}</span>)}</div>
         </div>
         <div style={{ padding: 22, display: 'flex', flexDirection: 'column', gap: 12 }}>
           {paso === 0 && (<>
@@ -594,13 +597,13 @@ function CompartirCliente({ datos, res, recargar, onCerrar }) {
   }
   const copiar = async () => { try { await navigator.clipboard.writeText(res2.enlace); setCopiado(true); setTimeout(() => setCopiado(false), 2000) } catch (e) { setCopiado(false) } }
   const Opcion = ({ k, I, t, d }) => (
-    <button onClick={() => setModo(k)} style={{ flex: 1, textAlign: 'left', border: '1px solid ' + (modo === k ? S.orange : S.line), background: modo === k ? S.orangeSoft : S.paper, borderRadius: 10, padding: '10px 12px', cursor: 'pointer', fontFamily: S.fontBody, color: S.text }}>
+    <button onClick={() => setModo(k)} style={{ flex: 1, textAlign: 'left', border: '1px solid ' + (modo === k ? S.orange : S.line), background: modo === k ? S.orangeSoft : S.panel2, padding: '10px 12px', cursor: 'pointer', fontFamily: S.fontBody, color: S.text }}>
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', fontWeight: 700, fontSize: 13 }}><I size={14} color={S.orange} /> {t}</div><div style={{ fontSize: 11.5, color: S.textSoft, marginTop: 3 }}>{d}</div>
     </button>
   )
   return (
-    <div onClick={onCerrar} style={{ position: 'fixed', inset: 0, background: 'rgba(16,19,21,.55)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
-      <div onClick={e => e.stopPropagation()} style={{ background: S.paper, borderRadius: 14, width: 'min(980px, 100%)', maxHeight: '92vh', overflow: 'auto', boxShadow: S.shadowMd, fontFamily: S.fontBody, color: S.text }}>
+    <div onClick={onCerrar} style={{ position: 'fixed', inset: 0, background: '#0B0B0Aeb', backdropFilter: 'blur(8px)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+      <div onClick={e => e.stopPropagation()} className="av-raiz" style={{ background: S.panel, border: '1px solid ' + S.orange, width: 'min(980px, 100%)', maxHeight: '92vh', overflow: 'auto', boxShadow: S.shadowMd, fontFamily: S.fontBody, color: S.text, backgroundImage: 'none' }}>
         <div style={{ padding: '16px 22px', borderBottom: '1px solid ' + S.line, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
           <div><Eyebrow>{ot.codigo} · {ot.nombre}</Eyebrow><div style={{ fontFamily: S.fontDisplay, fontWeight: 800, fontSize: 18 }}>Compartir con el cliente</div></div>
           <Btn onClick={onCerrar}>Cerrar</Btn>
@@ -615,18 +618,18 @@ function CompartirCliente({ datos, res, recargar, onCerrar }) {
               {modo === 'correo' && <Campo label="Correo del cliente"><input value={correo} onChange={e => setCorreo(e.target.value)} style={inp} placeholder="nombre@cliente.cl" type="email" /></Campo>}
               <Campo label="Nombre de quien recibe (saludo)"><input value={nombre} onChange={e => setNombre(e.target.value)} style={inp} placeholder={ot.cliente || 'Nombre'} /></Campo>
             </div>
-            <div style={{ border: '1px solid ' + S.line, borderRadius: 10, padding: '10px 12px', fontSize: 12.5, lineHeight: 1.6, background: S.fog }}>
+            <div style={{ border: '1px solid ' + S.line, padding: '10px 12px', fontSize: 12.5, lineHeight: 1.6, background: S.panel2 }}>
               <b>Reglas del enlace.</b> Lleva directo al portal de esta OT; el cliente no ve otras obras ni el ERP. Es de <b>un solo uso y vence a los 7 días</b>: al abrirlo crea su contraseña y desde entonces entra con su usuario y clave en {ENTRADA.replace('https://', '')}. Puedes invitar a más de una persona del cliente. Queda registrado a quién se compartió y cuándo.
             </div>
             {!ot.portal_publicado && (
-              <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 12.5, border: '1px solid ' + S.orange, background: S.orangeSoft, borderRadius: 10, padding: '10px 12px' }}>
+              <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 12.5, border: '1px solid ' + S.orange, background: S.orangeSoft, padding: '10px 12px' }}>
                 <input type="checkbox" checked={publicar} onChange={e => setPublicar(e.target.checked)} style={{ marginTop: 2 }} />
                 <span><b>Publicar el portal al compartir.</b> Hoy está sin publicar: el cliente entraría y no vería la obra. A la derecha tienes la vista previa exacta de lo que verá.</span>
               </label>
             )}
             {res2 && <Aviso tono={res2.ok ? 'verde' : 'rojo'}>{res2.texto}{res2.enlace && (
               <div style={{ marginTop: 8, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                <code style={{ fontSize: 11.5, wordBreak: 'break-all', background: S.paper, padding: '6px 8px', borderRadius: 6, border: '1px solid ' + S.line, color: S.text, flex: 1, minWidth: 200 }}>{res2.enlace}</code>
+                <code style={{ fontSize: 11.5, wordBreak: 'break-all', background: S.panel2, padding: '6px 8px', border: '1px solid ' + S.line, color: S.text, flex: 1, minWidth: 200, fontFamily: S.fontMono }}>{res2.enlace}</code>
                 <Btn tipo="p" onClick={copiar}><Copy size={12} /> {copiado ? 'Copiado' : 'Copiar enlace'}</Btn>
               </div>)}</Aviso>}
             <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
@@ -637,7 +640,7 @@ function CompartirCliente({ datos, res, recargar, onCerrar }) {
           </div>
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 8 }}><span style={{ fontFamily: S.fontDisplay, fontWeight: 800, fontSize: 13 }}>Lo que verá el cliente</span><Nota>{ot.portal_publicado ? 'portal publicado' : 'vista previa'}</Nota></div>
-            <div style={{ background: S.ink, borderRadius: 16, padding: 10, maxHeight: '64vh', overflow: 'auto' }}><VistaCliente datos={datos} resumen={res} modo="preview" usuario={nombre || ot.cliente} /></div>
+            <div style={{ border: '1px solid ' + S.orange, padding: 10, maxHeight: '64vh', overflow: 'auto', background: S.bg }}><VistaCliente datos={datos} resumen={res} modo="preview" usuario={nombre || ot.cliente} /></div>
           </div>
         </div>
       </div>

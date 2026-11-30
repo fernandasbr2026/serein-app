@@ -38,37 +38,37 @@ export default function ChatMaestro({ otId, otCodigo, modo = 'interno', resumen,
   }
   const sug = modo === 'cliente' ? SUGERENCIAS_CLIENTE : SUGERENCIAS_INTERNO
   const cont = (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', background: '#fff', fontFamily: S.fontBody, color: S.text }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '12px 14px', borderBottom: '1px solid ' + S.line, background: S.ink, color: '#fff' }}>
+    <div className="av-raiz" style={{ display: 'flex', flexDirection: 'column', height: '100%', background: S.panel, backgroundImage: 'none', fontFamily: S.fontBody, color: S.text, borderLeft: '1px solid ' + S.orange }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '12px 14px', borderBottom: '1px solid ' + S.line, background: S.panel2, color: S.text }}>
         <Sparkles size={15} color={S.orange} />
-        <div style={{ flex: 1 }}><div style={{ fontFamily: S.fontDisplay, fontWeight: 800, fontSize: 13.5 }}>{modo === 'cliente' ? 'Asistente de tu obra' : 'Chat maestro'}</div><div style={{ fontSize: 11, color: '#B9C0C8' }}>{otCodigo} · {modo === 'cliente' ? 'responde solo con lo publicado' : 'responde con los datos de la OT; los cambios quedan como propuestas'}</div></div>
-        {msgs.length > 0 && <button onClick={() => setMsgs([])} title="Borrar conversación" style={{ background: 'none', border: 0, color: '#B9C0C8', cursor: 'pointer', fontSize: 11 }}>limpiar</button>}
-        {onCerrar && <button onClick={onCerrar} style={{ background: 'none', border: 0, color: '#fff', cursor: 'pointer' }}><X size={16} /></button>}
+        <div style={{ flex: 1 }}><div style={{ fontFamily: S.fontDisplay, fontWeight: 800, fontSize: 13, letterSpacing: '.14em', textTransform: 'uppercase' }}>{modo === 'cliente' ? 'Asistente de tu obra' : 'Chat maestro'}</div><div style={{ fontSize: 10.5, color: S.textFaint, fontFamily: S.fontMono }}>{otCodigo} · {modo === 'cliente' ? 'responde solo con lo publicado' : 'responde con los datos de la OT; los cambios quedan como propuestas'}</div></div>
+        {msgs.length > 0 && <button onClick={() => setMsgs([])} title="Borrar conversación" style={{ background: 'none', border: 0, color: S.textFaint, cursor: 'pointer', fontSize: 11, fontFamily: S.fontMono }}>limpiar</button>}
+        {onCerrar && <button onClick={onCerrar} style={{ background: 'none', border: 0, color: S.text, cursor: 'pointer' }}><X size={16} /></button>}
       </div>
-      <div style={{ flex: 1, overflowY: 'auto', padding: 14, display: 'flex', flexDirection: 'column', gap: 10, background: S.fog }}>
+      <div style={{ flex: 1, overflowY: 'auto', padding: 14, display: 'flex', flexDirection: 'column', gap: 10, background: S.bg }}>
         {msgs.length === 0 && (
           <div>
             <Nota style={{ marginBottom: 8 }}>Prueba con:</Nota>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>{sug.map(s => <button key={s} onClick={() => enviar(s)} style={{ textAlign: 'left', background: '#fff', border: '1px solid ' + S.line, borderRadius: 8, padding: '8px 10px', fontSize: 12.5, cursor: 'pointer', color: S.text }}>{s}</button>)}</div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>{sug.map(s => <button key={s} onClick={() => enviar(s)} style={{ textAlign: 'left', background: S.panel, border: '1px solid ' + S.line, padding: '8px 10px', fontSize: 12.5, cursor: 'pointer', color: S.text, fontFamily: S.fontBody }}>{s}</button>)}</div>
           </div>
         )}
         {msgs.map((m, i) => (
-          <div key={i} style={{ alignSelf: m.rol === 'user' ? 'flex-end' : 'flex-start', maxWidth: '92%', background: m.rol === 'user' ? S.orange : '#fff', color: m.rol === 'user' ? '#fff' : m.error ? S.red : S.text, border: m.rol === 'user' ? 0 : '1px solid ' + S.line, borderRadius: 10, padding: '8px 11px', fontSize: 12.5, whiteSpace: 'pre-wrap', lineHeight: 1.45 }}>
+          <div key={i} style={{ alignSelf: m.rol === 'user' ? 'flex-end' : 'flex-start', maxWidth: '92%', background: m.rol === 'user' ? S.orangeSoft : S.panel, color: m.error ? S.red : S.text, border: '1px solid ' + (m.rol === 'user' ? '#6E3A12' : S.line), padding: '8px 11px', fontSize: 12.5, whiteSpace: 'pre-wrap', lineHeight: 1.45 }}>
             {m.texto}
-            {m.propuestas > 0 && <div style={{ marginTop: 6, fontSize: 11.5, color: S.orangeDark, fontWeight: 600 }}>Dejé {m.propuestas} propuesta{m.propuestas === 1 ? '' : 's'} en la pestaña «Propuestas» para que la confirmes.</div>}
+            {m.propuestas > 0 && <div style={{ marginTop: 6, fontSize: 11.5, color: S.orange, fontWeight: 600, fontFamily: S.fontMono }}>Dejé {m.propuestas} propuesta{m.propuestas === 1 ? '' : 's'} en la pestaña «Propuestas» para que la confirmes.</div>}
           </div>
         ))}
         {pensando && <div style={{ alignSelf: 'flex-start', color: S.textFaint, fontSize: 12 }}>Pensando con los datos de la OT…</div>}
         <div ref={fin} />
       </div>
       <div style={{ display: 'flex', gap: 6, padding: 10, borderTop: '1px solid ' + S.line }}>
-        <input value={texto} onChange={e => setTexto(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); enviar() } }} placeholder={modo === 'cliente' ? 'Pregunta sobre tu obra…' : 'Pregunta o pide un cambio…'} style={{ flex: 1, border: '1px solid ' + S.line, borderRadius: 8, padding: '8px 10px', fontSize: 12.5, fontFamily: S.fontBody }} />
+        <input value={texto} onChange={e => setTexto(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); enviar() } }} placeholder={modo === 'cliente' ? 'Pregunta sobre tu obra…' : 'Pregunta o pide un cambio…'} style={{ flex: 1, border: '1px solid ' + S.line, padding: '8px 10px', fontSize: 12.5, fontFamily: S.fontBody, background: S.panel2, color: S.text }} />
         <Btn tipo="p" disabled={pensando || !texto.trim()} onClick={() => enviar()}><Send size={13} /></Btn>
       </div>
     </div>
   )
-  if (embebido) return <div style={{ height: 520, border: '1px solid ' + S.line, borderRadius: 10, overflow: 'hidden' }}>{cont}</div>
+  if (embebido) return <div style={{ height: 520, border: '1px solid ' + S.line, overflow: 'hidden' }}>{cont}</div>
   return (
-    <div style={{ position: 'fixed', top: 0, right: 0, bottom: 0, width: 'min(440px, 100vw)', zIndex: 900, boxShadow: '-12px 0 32px -12px rgba(16,19,21,.35)' }}>{cont}</div>
+    <div style={{ position: 'fixed', top: 0, right: 0, bottom: 0, width: 'min(440px, 100vw)', zIndex: 900, boxShadow: '-12px 0 40px -8px #000c' }}>{cont}</div>
   )
 }

@@ -11,14 +11,13 @@
 import React, { useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
-import { S, Card, Btn, Nota, Aviso } from './ui.jsx'
+import { S, Card, Btn, Nota, Aviso, COLOR_PROC, PENDIENTE_3D } from './ui.jsx'
 import { fmtPct, fmtFecha } from './calc.js'
 import * as api from './api.js'
 
 export const GEOMETRIA_DEFECTO = { ejes: 12, sepEjes: 6, filas: [0, 6, 12, 18], altura: 9, entrepiso: 0, ala: 0, alaFilas: 6, prefijoEjes: 'A', nombreFilas: ['1', '2', '3', '4'] }
-// Color por proceso (sección 4 de la maqueta): igual en cadena, tablas y 3D.
-export const COLOR_PROC = { ING: '#94A3B8', PER: '#A78BFA', SUM: '#2F6BFF', COR: '#7DD3FC', ARM: '#FDE047', SOL: '#E87722', PIN: '#0FB5A6', MON: '#A3E635', INT: '#FB7185', TER: '#FFFFFF' }
-const PENDIENTE = '#E2E7EC'
+// Color por proceso: el de ui.jsx (sección 4 de la maqueta), igual en cadena, tablas y 3D.
+const PENDIENTE = PENDIENTE_3D
 const letra = (i, prefijo) => { const base = (prefijo || 'A').charCodeAt(0) - 65; let n = base + i, s = ''; do { s = String.fromCharCode(65 + (n % 26)) + s; n = Math.floor(n / 26) - 1 } while (n >= 0); return s }
 const CADENA = { pedestal: ['PER'], montaje: ['SUM', 'COR', 'ARM', 'SOL', 'PIN', 'MON', 'INT', 'TER'], fab: ['SUM', 'COR', 'ARM', 'SOL', 'PIN'] }
 const cadenaDe = tipo => tipo === 'pedestal' ? 'pedestal' : tipo === 'placa' || tipo === 'costanera' ? 'fab' : 'montaje'
@@ -32,7 +31,7 @@ function procesoDe(frac, procesos, tipo) {
 }
 const materialDe = (proc) => {
   const col = new THREE.Color(proc ? COLOR_PROC[proc] : PENDIENTE)
-  return { col, mat: new THREE.MeshStandardMaterial({ color: col, transparent: true, opacity: proc ? .95 : .55, metalness: .15, roughness: .6, side: THREE.DoubleSide }) }
+  return { col, mat: new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: proc ? .45 : .05, transparent: true, opacity: proc ? .92 : .35, metalness: .3, roughness: .5, side: THREE.DoubleSide }) }
 }
 
 export default function Modelo3D({ datos, res, geometria, onGuardarGeometria, onCambio, puedeEditar = true }) {
@@ -76,9 +75,9 @@ export default function Modelo3D({ datos, res, geometria, onGuardarGeometria, on
     if (fuente === 'ifc' && !ifc) return
     const W = el.clientWidth, H = el.clientHeight || 520
     const ren = new THREE.WebGLRenderer({ antialias: true, alpha: true }); ren.setPixelRatio(Math.min(2, devicePixelRatio)); ren.setSize(W, H); el.appendChild(ren.domElement)
-    const sc = new THREE.Scene(); sc.background = new THREE.Color(0xF2F4F7)
+    const sc = new THREE.Scene(); sc.background = new THREE.Color(0x0B0B0A); sc.fog = new THREE.Fog(0x0b0b0a, 160, 420)
     const cam = new THREE.PerspectiveCamera(38, W / H, .5, 3000)
-    sc.add(new THREE.AmbientLight(0xffffff, .75)); const dl = new THREE.DirectionalLight(0xffffff, .9); dl.position.set(60, 120, 40); sc.add(dl)
+    sc.add(new THREE.AmbientLight(0xffe2c8, .55)); const dl = new THREE.DirectionalLight(0xffffff, .8); dl.position.set(60, 120, 40); sc.add(dl)
     const items = []
     let centro, radio
     if (usarIFC) {
@@ -91,23 +90,23 @@ export default function Modelo3D({ datos, res, geometria, onGuardarGeometria, on
         geo.setAttribute('normal', new THREE.BufferAttribute(p.normales, 3))
         geo.setIndex(new THREE.BufferAttribute(p.indices, 1))
         const m = new THREE.Mesh(geo, mat)
-        m.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo, 25), new THREE.LineBasicMaterial({ color: proc ? col.clone().lerp(new THREE.Color(0x000000), .35) : 0xC9D1DA, transparent: true, opacity: .7 })))
+        m.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo, 25), new THREE.LineBasicMaterial({ color: proc ? col.clone().lerp(new THREE.Color(0xffffff), .4) : 0x4a4744, transparent: true, opacity: proc ? .9 : .5 })))
         m.userData = { tipo: p.tipo, nombre: p.nombre, clase: p.clase, proc }
         sc.add(m); items.push(m)
       }
       centro = new THREE.Vector3((bb.min[0] + bb.max[0]) / 2, (bb.min[1] + bb.max[1]) / 2, (bb.min[2] + bb.max[2]) / 2)
       radio = Math.max(5, Math.hypot(bb.max[0] - bb.min[0], bb.max[1] - bb.min[1], bb.max[2] - bb.min[2]) / 2)
-      const piso = new THREE.GridHelper(radio * 4, 40, 0xDFE4EA, 0xE9EDF1); piso.position.set(centro.x, bb.min[1], centro.z); sc.add(piso)
+      const piso = new THREE.GridHelper(radio * 4, 40, 0x5a3214, 0x1e1c19); piso.position.set(centro.x, bb.min[1], centro.z); sc.add(piso)
     } else {
       const largo = (g.ejes - 1) * g.sepEjes, ancho = g.filas[g.filas.length - 1] || 1
-      sc.add(new THREE.GridHelper(Math.max(largo, ancho) * 2 + 60, 40, 0xDFE4EA, 0xE9EDF1))
+      sc.add(new THREE.GridHelper(Math.max(largo, ancho) * 2 + 60, 40, 0x5a3214, 0x1e1c19))
       const mem = (a, b, s, tipo, nombre, frac) => {
         const A = new THREE.Vector3(...a), B = new THREE.Vector3(...b), dir = B.clone().sub(A), len = dir.length()
         const proc = procesoDe(frac, procesos, tipo)
         const { col, mat } = materialDe(proc)
         const m = new THREE.Mesh(new THREE.BoxGeometry(s, len, s), mat)
         m.position.copy(A.clone().add(B).multiplyScalar(.5)); m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize())
-        m.add(new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry), new THREE.LineBasicMaterial({ color: proc ? col.clone().lerp(new THREE.Color(0x000000), .35) : 0xC9D1DA, transparent: true, opacity: .8 })))
+        m.add(new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry), new THREE.LineBasicMaterial({ color: proc ? col.clone().lerp(new THREE.Color(0xffffff), .4) : 0x4a4744, transparent: true, opacity: proc ? .9 : .5 })))
         m.userData = { tipo, nombre, proc }
         sc.add(m); items.push(m)
       }
@@ -142,7 +141,7 @@ export default function Modelo3D({ datos, res, geometria, onGuardarGeometria, on
     const onMove = e => { const r = ren.domElement.getBoundingClientRect(); mp.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1); ray.setFromCamera(mp, cam); const hit = ray.intersectObjects(items, false)[0]; setHover(hit ? { ...hit.object.userData, x: e.clientX - r.left, y: e.clientY - r.top } : null) }
     ren.domElement.addEventListener('pointermove', onMove); ren.domElement.addEventListener('pointerleave', () => setHover(null))
     let raf = 0
-    const loop = () => { const f = filtroRef.current; items.forEach(m => { const on = !f || m.userData.proc === f; m.material.opacity = on ? (m.userData.proc ? .95 : .55) : .06 }); ctl.update(); ren.render(sc, cam); raf = requestAnimationFrame(loop) }
+    const loop = () => { const f = filtroRef.current; items.forEach(m => { const on = !f || m.userData.proc === f; m.material.opacity = on ? (m.userData.proc ? .92 : .35) : .04 }); ctl.update(); ren.render(sc, cam); raf = requestAnimationFrame(loop) }
     loop()
     const ro = new ResizeObserver(() => { const w = el.clientWidth, h = el.clientHeight; ren.setSize(w, h); cam.aspect = w / h; cam.updateProjectionMatrix() }); ro.observe(el)
     return () => { cancelAnimationFrame(raf); ro.disconnect(); ctl.dispose(); items.forEach(m => { m.geometry.dispose(); m.material.dispose() }); ren.dispose(); try { el.removeChild(ren.domElement) } catch (e) {} }
@@ -168,7 +167,7 @@ export default function Modelo3D({ datos, res, geometria, onGuardarGeometria, on
       {msg && <Aviso tono={msg.startsWith('ERROR') ? 'rojo' : 'verde'}>{msg}</Aviso>}
       <Card title={titulo} right={<>
         <span>{subtitulo} · color = proceso que alcanzó la pieza</span>
-        {hayIFC && <div style={{ display: 'inline-flex', border: '1px solid ' + S.line, borderRadius: 6, overflow: 'hidden' }}>{[['ifc', 'IFC'], ['generado', 'Generado']].map(([v, t]) => <button key={v} onClick={() => setFuente(v)} style={{ border: 0, padding: '4px 10px', fontSize: 11, fontWeight: 700, cursor: 'pointer', background: fuente === v ? S.ink : '#fff', color: fuente === v ? '#fff' : S.textSoft }}>{t}</button>)}</div>}
+        {hayIFC && <div style={{ display: 'inline-flex', border: '1px solid ' + S.line }}>{[['ifc', 'IFC'], ['generado', 'Generado']].map(([v, t]) => <button key={v} onClick={() => setFuente(v)} style={{ border: 0, padding: '4px 10px', fontSize: 10.5, fontWeight: 700, cursor: 'pointer', fontFamily: S.fontDisplay, letterSpacing: '.12em', background: fuente === v ? S.orange : 'transparent', color: fuente === v ? S.onOrange : S.textFaint }}>{t}</button>)}</div>}
         {puedeEditar && <>
           <input ref={archivoRef} type="file" accept=".ifc" style={{ display: 'none' }} onChange={e => { subir(e.target.files && e.target.files[0]); e.target.value = '' }} />
           <Btn tipo="s" disabled={subiendo} onClick={() => archivoRef.current && archivoRef.current.click()}>{subiendo ? 'Subiendo…' : hayIFC ? 'Reemplazar IFC' : 'Subir IFC'}</Btn>
@@ -179,24 +178,24 @@ export default function Modelo3D({ datos, res, geometria, onGuardarGeometria, on
         {editando && fuente === 'generado' && (
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 10, padding: '12px 16px', borderBottom: '1px solid ' + S.line, fontSize: 12 }}>
             {[['ejes', 'N° de ejes', 2, 40], ['sepEjes', 'Separación ejes (m)', 2, 20], ['altura', 'Altura pilares (m)', 3, 30], ['entrepiso', 'Entrepiso (m, 0 = no)', 0, 20], ['ala', 'Ejes del ala lateral (0 = no)', 0, 12], ['alaFilas', 'Filas del ala', 2, 20]].map(([k, l, mn, mx]) => (
-              <label key={k} style={{ display: 'flex', flexDirection: 'column', gap: 3 }}><span style={{ fontSize: 10.5, color: S.textFaint, textTransform: 'uppercase', letterSpacing: '.06em', fontWeight: 700 }}>{l}</span><input type="number" min={mn} max={mx} value={g[k]} onChange={e => setN(k, Math.max(mn, Math.min(mx, Number(e.target.value) || 0)))} style={{ border: '1px solid ' + S.line, borderRadius: 6, padding: '5px 8px' }} /></label>
+              <label key={k} style={{ display: 'flex', flexDirection: 'column', gap: 3 }}><span style={{ fontSize: 9.5, color: S.textFaint, textTransform: 'uppercase', letterSpacing: '.16em', fontWeight: 600, fontFamily: S.fontDisplay }}>{l}</span><input type="number" min={mn} max={mx} value={g[k]} onChange={e => setN(k, Math.max(mn, Math.min(mx, Number(e.target.value) || 0)))} style={{ border: '1px solid ' + S.line, padding: '5px 8px', background: S.panel2, color: S.text, fontFamily: S.fontMono }} /></label>
             ))}
-            <label style={{ display: 'flex', flexDirection: 'column', gap: 3, gridColumn: 'span 2' }}><span style={{ fontSize: 10.5, color: S.textFaint, textTransform: 'uppercase', letterSpacing: '.06em', fontWeight: 700 }}>Filas (distancias en m, separadas por coma)</span><input value={g.filas.join(', ')} onChange={e => { const f = e.target.value.split(',').map(x => Number(x.trim())).filter(x => Number.isFinite(x)); if (f.length >= 2) setN('filas', f) }} style={{ border: '1px solid ' + S.line, borderRadius: 6, padding: '5px 8px' }} /></label>
-            <label style={{ display: 'flex', flexDirection: 'column', gap: 3 }}><span style={{ fontSize: 10.5, color: S.textFaint, textTransform: 'uppercase', letterSpacing: '.06em', fontWeight: 700 }}>Primer eje</span><input value={g.prefijoEjes} maxLength={1} onChange={e => setN('prefijoEjes', (e.target.value || 'A').toUpperCase().slice(0, 1))} style={{ border: '1px solid ' + S.line, borderRadius: 6, padding: '5px 8px' }} /></label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 3, gridColumn: 'span 2' }}><span style={{ fontSize: 9.5, color: S.textFaint, textTransform: 'uppercase', letterSpacing: '.16em', fontWeight: 600, fontFamily: S.fontDisplay }}>Filas (distancias en m, separadas por coma)</span><input value={g.filas.join(', ')} onChange={e => { const f = e.target.value.split(',').map(x => Number(x.trim())).filter(x => Number.isFinite(x)); if (f.length >= 2) setN('filas', f) }} style={{ border: '1px solid ' + S.line, padding: '5px 8px', background: S.panel2, color: S.text, fontFamily: S.fontMono }} /></label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 3 }}><span style={{ fontSize: 9.5, color: S.textFaint, textTransform: 'uppercase', letterSpacing: '.16em', fontWeight: 600, fontFamily: S.fontDisplay }}>Primer eje</span><input value={g.prefijoEjes} maxLength={1} onChange={e => setN('prefijoEjes', (e.target.value || 'A').toUpperCase().slice(0, 1))} style={{ border: '1px solid ' + S.line, padding: '5px 8px', background: S.panel2, color: S.text, fontFamily: S.fontMono }} /></label>
             <div style={{ alignSelf: 'end' }}><Btn tipo="p" onClick={() => onGuardarGeometria && onGuardarGeometria(g)}>Guardar geometría</Btn></div>
           </div>
         )}
         <div style={{ position: 'relative' }}>
           <div ref={caja} style={{ height: 520, width: '100%' }} />
           {fuente === 'ifc' && !ifc && (
-            <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#F2F4F7', color: estadoIFC.startsWith('error') ? S.red : S.textSoft, fontSize: 13, padding: 20, textAlign: 'center' }}>{estadoIFC.startsWith('error') ? 'No se pudo leer el IFC. ' + estadoIFC.slice(7) : estadoIFC === 'cargando' ? 'Descargando el modelo IFC…' : estadoIFC || 'Preparando…'}</div>
+            <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: S.bg, color: estadoIFC.startsWith('error') ? S.red : S.textSoft, fontSize: 12, padding: 20, textAlign: 'center', fontFamily: S.fontMono }}>{estadoIFC.startsWith('error') ? 'No se pudo leer el IFC. ' + estadoIFC.slice(7) : estadoIFC === 'cargando' ? 'Descargando el modelo IFC…' : estadoIFC || 'Preparando…'}</div>
           )}
-          {hover && <div style={{ position: 'absolute', left: hover.x + 14, top: hover.y + 14, background: S.ink, color: '#fff', fontSize: 11.5, padding: '6px 9px', borderRadius: 6, pointerEvents: 'none', whiteSpace: 'nowrap' }}><b>{hover.nombre}</b> · {hover.clase || hover.tipo}<br />{hover.proc ? <span style={{ color: COLOR_PROC[hover.proc] }}>{hover.proc} · {(procesos.find(p => p.codigo === hover.proc) || {}).nombre}</span> : <span style={{ color: '#B9C0C8' }}>pendiente</span>}</div>}
+          {hover && <div style={{ position: 'absolute', left: hover.x + 14, top: hover.y + 14, background: '#141210EE', color: S.text, fontSize: 11.5, padding: '7px 10px', border: '1px solid ' + S.orange, pointerEvents: 'none', whiteSpace: 'nowrap', fontFamily: S.fontMono }}><b style={{ color: S.orange }}>{hover.nombre}</b> · {hover.clase || hover.tipo}<br />{hover.proc ? <span style={{ color: COLOR_PROC[hover.proc] }}>{hover.proc} · {String((procesos.find(p => p.codigo === hover.proc) || {}).nombre || '').toUpperCase()}</span> : <span style={{ color: S.amber }}>PENDIENTE DE LIBERAR</span>}</div>}
           <div style={{ position: 'absolute', left: 12, bottom: 12, display: 'flex', gap: 6, flexWrap: 'wrap', maxWidth: '80%' }}>
-            <button onClick={() => setFiltro(null)} style={{ border: '1px solid ' + S.line, background: !filtro ? S.ink : '#fff', color: !filtro ? '#fff' : S.text, borderRadius: 14, padding: '3px 10px', fontSize: 11, cursor: 'pointer' }}>Todos</button>
-            {procesosConColor.map(p => <button key={p.codigo} onClick={() => setFiltro(f => f === p.codigo ? null : p.codigo)} style={{ border: '1px solid ' + S.line, background: filtro === p.codigo ? COLOR_PROC[p.codigo] : '#fff', color: filtro === p.codigo ? '#fff' : S.text, borderRadius: 14, padding: '3px 10px', fontSize: 11, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 5 }}><i style={{ width: 8, height: 8, borderRadius: 2, background: COLOR_PROC[p.codigo] }} />{p.codigo} {fmtPct(p.avance)}</button>)}
+            <button onClick={() => setFiltro(null)} style={{ border: '1px solid ' + (!filtro ? S.orange : S.line), background: !filtro ? S.orangeSoft : '#141210DD', color: !filtro ? S.orange : S.textSoft, padding: '3px 10px', fontSize: 10.5, cursor: 'pointer', fontFamily: S.fontMono }}>ALL</button>
+            {procesosConColor.map(p => <button key={p.codigo} onClick={() => setFiltro(f => f === p.codigo ? null : p.codigo)} style={{ border: '1px solid ' + (filtro === p.codigo ? S.orange : S.line), background: filtro === p.codigo ? S.orangeSoft : '#141210DD', color: filtro === p.codigo ? S.text : S.textSoft, padding: '3px 10px', fontSize: 10.5, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6, fontFamily: S.fontMono }}><i style={{ width: 10, height: 10, background: COLOR_PROC[p.codigo], boxShadow: '0 0 6px ' + COLOR_PROC[p.codigo] }} />{p.codigo} {fmtPct(p.avance)}</button>)}
           </div>
-          <div style={{ position: 'absolute', right: 12, top: 12, fontSize: 11, color: S.textSoft, background: 'rgba(255,255,255,.85)', padding: '4px 8px', borderRadius: 6 }}>arrastra para girar · rueda para acercar</div>
+          <div style={{ position: 'absolute', right: 12, top: 12, fontSize: 10.5, color: S.textSoft, fontFamily: S.fontMono, letterSpacing: '.04em' }}>VISTA <b style={{ color: S.orange }}>ISO</b> · ARRASTRA PARA ROTAR · RUEDA PARA ZOOM</div>
         </div>
       </Card>
       <Nota>{fuente === 'ifc'

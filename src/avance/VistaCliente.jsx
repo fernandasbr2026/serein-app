@@ -7,12 +7,12 @@
 // lo interno aunque conozca la dirección.
 import React, { useState } from 'react'
 import { fmtPct, fmtFecha, fmtMM, TIPOS_EVENTO, proyeccionEDP } from './calc.js'
-import { COLOR_PARTIDA, S } from './ui.jsx'
+import { S, colorProceso } from './ui.jsx'
 
-const card = { background: S.paper, border: '1px solid ' + S.line, borderRadius: 8, padding: '10px 12px', fontSize: 12.5 }
-const h5 = { margin: '0 0 6px', fontFamily: S.fontDisplay, fontSize: 12.5, fontWeight: 700 }
+const card = { background: S.panel, border: '1px solid ' + S.line, padding: '10px 12px', fontSize: 12.5 }
+const h5 = { margin: '0 0 6px', fontFamily: S.fontDisplay, fontSize: 11, fontWeight: 700, letterSpacing: '.18em', textTransform: 'uppercase', color: S.text }
 const barra = (pct, color) => (
-  <span style={{ display: 'block', height: 8, background: S.fog2, borderRadius: 4, overflow: 'hidden' }}>
+  <span style={{ display: 'block', height: 8, background: S.fog2, overflow: 'hidden', WebkitMask: 'repeating-linear-gradient(90deg,#000 0 5px,transparent 5px 7px)', mask: 'repeating-linear-gradient(90deg,#000 0 5px,transparent 5px 7px)' }}>
     <i style={{ display: 'block', height: '100%', width: Math.round(Math.max(0, Math.min(1, pct)) * 100) + '%', background: color }} />
   </span>
 )
@@ -54,26 +54,26 @@ export default function VistaCliente({ datos, resumen, modo = 'preview', onRespo
   }
 
   return (
-    <div style={{ background: S.fog, borderRadius: 12, overflow: 'hidden', fontFamily: S.fontBody, color: S.text }}>
-      <div style={{ background: S.paper, padding: '12px 14px', borderBottom: '1px solid ' + S.line, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+    <div className="av-raiz" style={{ overflow: 'hidden', fontFamily: S.fontBody, color: S.text }}>
+      <div style={{ background: S.panel, padding: '12px 14px', borderBottom: '1px solid ' + S.line, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
         <div>
-          <div style={{ fontFamily: S.fontDisplay, fontSize: 14.5, fontWeight: 800 }}>{ot.nombre}</div>
-          <div style={{ color: S.textSoft, fontSize: 11.5 }}>SEREIN Group · {ot.cliente || 'Cliente'} · {ot.codigo}{usuario && usuario !== ot.cliente ? ' · ' + usuario : ''}</div>
+          <div style={{ fontFamily: S.fontDisplay, fontSize: 15, fontWeight: 800, letterSpacing: '.04em', textTransform: 'uppercase' }}><span style={{ color: S.orange }}>{ot.codigo}</span> · {ot.nombre}</div>
+          <div style={{ color: S.textFaint, fontSize: 11, fontFamily: S.fontMono, letterSpacing: '.04em' }}>SEREIN GROUP · {ot.cliente || 'Cliente'}{usuario && usuario !== ot.cliente ? ' · ' + usuario : ''}</div>
         </div>
-        {estadoPlazo && <span style={{ background: estadoPlazo.bg, color: estadoPlazo.fg, borderRadius: 20, padding: '3px 10px', fontSize: 11.5, fontWeight: 600 }}>{estadoPlazo.t}</span>}
+        {estadoPlazo && <span style={{ background: estadoPlazo.bg, color: estadoPlazo.fg, border: '1px solid ' + estadoPlazo.fg + '55', padding: '3px 9px', fontSize: 10.5, fontWeight: 600, fontFamily: S.fontMono }}>{estadoPlazo.t}</span>}
       </div>
       <div style={{ padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 10 }}>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
           {[['Avance', fmtPct(r?.real || 0)], ['Término vigente', fmtFecha(r?.plazo?.termino)], ['EDP presentados', String(d.edp.length)]].map(([l, v]) => (
             <div key={l} style={{ ...card, padding: '9px 10px' }}>
-              <div style={{ fontSize: 10, letterSpacing: '.08em', textTransform: 'uppercase', color: S.textFaint, fontWeight: 700 }}>{l}</div>
-              <div style={{ fontFamily: S.fontDisplay, fontSize: 18, fontWeight: 800, marginTop: 2 }}>{v}</div>
+              <div style={{ fontSize: 9.5, letterSpacing: '.18em', textTransform: 'uppercase', color: S.textFaint, fontWeight: 600, fontFamily: S.fontDisplay }}>{l}</div>
+              <div style={{ fontFamily: S.fontDisplay, fontSize: 20, fontWeight: 800, marginTop: 4, fontVariantNumeric: 'tabular-nums' }}>{v}</div>
             </div>
           ))}
         </div>
 
         {pendientes.length > 0 && (
-          <div style={{ ...card, border: '1px solid ' + S.orange, background: S.orangeSoft }}>
+          <div style={{ ...card, border: '1px solid ' + S.orange, background: S.orangeSoft, boxShadow: '0 0 18px #E8772222' }}>
             <div style={h5}>Necesitamos tu respuesta</div>
             {pendientes.map(a => (
               <div key={a.id} style={{ marginBottom: 8 }}>
@@ -81,18 +81,18 @@ export default function VistaCliente({ datos, resumen, modo = 'preview', onRespo
                 {resp && resp.id === a.id ? (
                   <div style={{ marginTop: 6 }}>
                     <div style={{ fontSize: 11.5, color: S.textSoft, marginBottom: 4 }}>{resp.accion === 'ok' ? 'Puedes agregar un comentario (opcional).' : 'Escribe el motivo (obligatorio).'}</div>
-                    <textarea value={comentario} onChange={e => setComentario(e.target.value)} rows={3} style={{ width: '100%', boxSizing: 'border-box', border: '1px solid ' + S.line, borderRadius: 6, padding: 8, fontSize: 12.5, fontFamily: S.fontBody }} />
+                    <textarea value={comentario} onChange={e => setComentario(e.target.value)} rows={3} style={{ width: '100%', boxSizing: 'border-box', border: '1px solid ' + S.line, padding: 8, fontSize: 12.5, fontFamily: S.fontBody, background: S.panel2, color: S.text }} />
                     {err && <div style={{ color: S.red, fontSize: 11.5, marginTop: 4 }}>{err}</div>}
                     <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
-                      <button disabled={enviando} onClick={enviar} style={{ flex: 1, background: S.orange, color: '#fff', border: 0, borderRadius: 5, padding: 7, fontWeight: 600, cursor: 'pointer' }}>{enviando ? 'Enviando…' : 'Enviar respuesta'}</button>
-                      <button disabled={enviando} onClick={() => { setResp(null); setErr('') }} style={{ background: '#fff', border: '1px solid ' + S.line, borderRadius: 5, padding: '7px 10px', cursor: 'pointer' }}>Cancelar</button>
+                      <button disabled={enviando} onClick={enviar} style={{ flex: 1, background: S.orange, color: S.onOrange, border: 0, padding: 8, fontWeight: 700, cursor: 'pointer', fontFamily: S.fontDisplay, letterSpacing: '.12em', textTransform: 'uppercase', fontSize: 11 }}>{enviando ? 'Enviando…' : 'Enviar respuesta'}</button>
+                      <button disabled={enviando} onClick={() => { setResp(null); setErr('') }} style={{ background: 'transparent', color: S.textSoft, border: '1px solid ' + S.line, padding: '7px 10px', cursor: 'pointer', fontFamily: S.fontDisplay, letterSpacing: '.12em', textTransform: 'uppercase', fontSize: 11 }}>Cancelar</button>
                     </div>
                   </div>
                 ) : (
                   <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
                     {[['ok', 'Aprobar', true], ['com', 'Con comentarios', false], ['rej', 'Rechazar', false]].map(([ac, t, p]) => (
                       <button key={ac} disabled={esPreview} onClick={() => setResp({ id: a.id, accion: ac })} title={esPreview ? 'En esta vista previa los botones no hacen nada' : ''}
-                        style={{ flex: 1, textAlign: 'center', borderRadius: 5, padding: 6, fontSize: 11.5, fontWeight: 600, cursor: esPreview ? 'default' : 'pointer', background: p ? S.orange : '#fff', color: p ? '#fff' : S.text, border: '1px solid ' + (p ? S.orange : S.line), opacity: esPreview ? 0.85 : 1 }}>{t}</button>
+                        style={{ flex: 1, textAlign: 'center', padding: 7, fontSize: 10.5, fontWeight: 700, letterSpacing: '.1em', textTransform: 'uppercase', fontFamily: S.fontDisplay, cursor: esPreview ? 'default' : 'pointer', background: 'transparent', color: ac === 'ok' ? S.green : ac === 'com' ? S.amber : S.red, border: '1px solid ' + (ac === 'ok' ? S.green : ac === 'com' ? S.amber : S.red), opacity: esPreview ? 0.85 : 1 }}>{t}</button>
                     ))}
                   </div>
                 )}
@@ -106,8 +106,8 @@ export default function VistaCliente({ datos, resumen, modo = 'preview', onRespo
           {procesosRes.length === 0 && <div style={{ color: S.textFaint }}>Sin procesos visibles.</div>}
           {procesosRes.map(p => (
             <div key={p.codigo} style={{ display: 'grid', gridTemplateColumns: '40px 1fr 52px', gap: 8, alignItems: 'center', padding: '4px 0' }}>
-              <span style={{ fontFamily: S.fontDisplay, fontWeight: 800, color: COLOR_PARTIDA[p.partida] || S.orangeDark, fontSize: 11.5 }} title={p.nombre}>{p.codigo}</span>
-              {barra(p.avance, COLOR_PARTIDA[p.partida] || S.orange)}
+              <span style={{ fontFamily: S.fontDisplay, fontWeight: 800, color: colorProceso(p), fontSize: 11.5, letterSpacing: '.08em' }} title={p.nombre}>{p.codigo}</span>
+              {barra(p.avance, colorProceso(p))}
               <span style={{ textAlign: 'right', fontFamily: S.fontDisplay, fontWeight: 700 }}>{fmtPct(p.avance)}</span>
             </div>
           ))}
