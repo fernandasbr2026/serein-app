@@ -5,8 +5,8 @@
 // políticas de la base ya le entregan únicamente las OT publicadas en las que
 // es miembro, sin nada marcado como interno.
 import React, { useState, useEffect } from 'react'
-import { LogOut, HardHat, MessageSquare } from 'lucide-react'
-import { SEREIN } from './theme-serein.js'
+import { LogOut, MessageSquare } from 'lucide-react'
+import { S as SEREIN, EstilosMaqueta, useFuentesMaqueta } from './avance/ui.jsx'
 import VistaCliente from './avance/VistaCliente.jsx'
 import ChatMaestro from './avance/ChatMaestro.jsx'
 import { listarOts, cargarOT, responderAprobacion, errorLegible, miMembresia, claveCambiada, enviarAlertasCorreo } from './avance/api.js'
@@ -23,6 +23,7 @@ export default function ClienteObraApp({ perfil, email, onLogout, userId }) {
   const [debeCambiar, setDebeCambiar] = useState(false)
   const [p1, setP1] = useState(''); const [p2, setP2] = useState(''); const [errClave, setErrClave] = useState(''); const [cambiando, setCambiando] = useState(false)
 
+  useFuentesMaqueta()
   useEffect(() => { miMembresia().then(ms => setDebeCambiar(ms.some(m => m.debe_cambiar_clave))).catch(() => {}) }, [])
   const cambiarClave = async () => {
     setErrClave('')
@@ -52,38 +53,42 @@ export default function ClienteObraApp({ perfil, email, onLogout, userId }) {
 
   const resumen = datos && datos.ot ? resumenOT(datos) : null
   return (
-    <div style={{ minHeight: '100vh', background: SEREIN.fog, fontFamily: SEREIN.fontBody }}>
-      <div style={{ background: SEREIN.text, color: '#fff', padding: '14px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-        <div>
-          <div style={{ fontFamily: SEREIN.fontDisplay, fontWeight: 700, fontSize: 16, letterSpacing: 0.3, display: 'flex', alignItems: 'center', gap: 8 }}><HardHat size={17} /> SEREIN · Avance de tu obra</div>
-          <div style={{ fontSize: 12.5, color: '#B7BEC7' }}>{perfil.nombre || email}</div>
+    <div className="av-raiz" style={{ minHeight: '100vh', fontFamily: SEREIN.fontBody, color: SEREIN.text }}>
+      <EstilosMaqueta />
+      <div style={{ background: '#0B0B0Af2', borderBottom: '1px solid ' + SEREIN.line, padding: '12px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, position: 'sticky', top: 0, zIndex: 20, backdropFilter: 'blur(8px)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><rect width="30" height="30" fill="#3C3C3B" /><path d="M7 7l8 8-8 8" fill="none" stroke="#E87722" strokeWidth="3.2" /><path d="M14 7l8 8-8 8" fill="none" stroke="#F2EFEA" strokeWidth="3.2" /></svg>
+          <div>
+            <div style={{ fontFamily: SEREIN.fontDisplay, fontWeight: 800, fontSize: 17, letterSpacing: '.18em' }}>SEREIN</div>
+            <div style={{ fontSize: 10, color: SEREIN.textFaint, fontFamily: SEREIN.fontMono, letterSpacing: '.2em' }}>PORTAL DE TU OBRA · {String(perfil.nombre || email).toUpperCase()}</div>
+          </div>
         </div>
-        <button onClick={onLogout} style={{ background: 'none', border: '1px solid #4A5158', color: '#fff', borderRadius: 4, padding: '7px 12px', cursor: 'pointer', fontSize: 12.5, display: 'flex', alignItems: 'center', gap: 6 }}><LogOut size={14} /> Cerrar sesión</button>
+        <button onClick={onLogout} style={{ background: 'none', border: '1px solid ' + SEREIN.line, color: SEREIN.textSoft, padding: '7px 12px', cursor: 'pointer', fontSize: 11, fontFamily: SEREIN.fontDisplay, letterSpacing: '.14em', textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: 6 }}><LogOut size={14} /> Salir</button>
       </div>
       <div style={{ maxWidth: 760, margin: '0 auto', padding: '20px 16px' }}>
-        {error && <div style={{ background: SEREIN.redSoft, color: SEREIN.red, padding: '10px 14px', borderRadius: 6, fontSize: 13, marginBottom: 16 }}>{error}</div>}
+        {error && <div style={{ background: SEREIN.redSoft, color: SEREIN.red, padding: '10px 14px', borderLeft: '2px solid ' + SEREIN.red, fontSize: 13, marginBottom: 16 }}>{error}</div>}
         {debeCambiar ? (
-          <div style={{ background: '#fff', border: '1px solid ' + SEREIN.orange, borderRadius: 10, padding: 18, maxWidth: 440, margin: '0 auto' }}>
-            <div style={{ fontFamily: SEREIN.fontDisplay, fontWeight: 800, fontSize: 16 }}>Crea tu clave personal</div>
+          <div style={{ background: SEREIN.panel, border: '1px solid ' + SEREIN.orange, padding: 22, maxWidth: 440, margin: '0 auto', boxShadow: SEREIN.shadowMd }}>
+            <div style={{ fontFamily: SEREIN.fontDisplay, fontWeight: 800, fontSize: 18, letterSpacing: '.06em', textTransform: 'uppercase' }}>Crea tu <span style={{ color: SEREIN.orange }}>clave personal</span></div>
             <div style={{ fontSize: 12.5, color: SEREIN.textSoft, marginTop: 4 }}>Entraste con la clave inicial que te entregó SEREIN. Por seguridad, elige una clave propia antes de continuar.</div>
-            <input type="password" value={p1} onChange={e => setP1(e.target.value)} placeholder="Clave nueva (mínimo 8 caracteres)" autoComplete="new-password" style={{ width: '100%', boxSizing: 'border-box', border: '1px solid ' + SEREIN.line, borderRadius: 6, padding: 9, fontSize: 13, marginTop: 12 }} />
-            <input type="password" value={p2} onChange={e => setP2(e.target.value)} placeholder="Repite la clave" autoComplete="new-password" style={{ width: '100%', boxSizing: 'border-box', border: '1px solid ' + SEREIN.line, borderRadius: 6, padding: 9, fontSize: 13, marginTop: 8 }} />
+            <input type="password" value={p1} onChange={e => setP1(e.target.value)} placeholder="Clave nueva (mínimo 8 caracteres)" autoComplete="new-password" style={{ width: '100%', boxSizing: 'border-box', border: '1px solid ' + SEREIN.line, padding: 10, fontSize: 13, marginTop: 12, background: SEREIN.panel2, color: SEREIN.text, fontFamily: SEREIN.fontMono }} />
+            <input type="password" value={p2} onChange={e => setP2(e.target.value)} placeholder="Repite la clave" autoComplete="new-password" style={{ width: '100%', boxSizing: 'border-box', border: '1px solid ' + SEREIN.line, padding: 10, fontSize: 13, marginTop: 8, background: SEREIN.panel2, color: SEREIN.text, fontFamily: SEREIN.fontMono }} />
             {errClave && <div style={{ color: SEREIN.red, fontSize: 12, marginTop: 6 }}>{errClave}</div>}
-            <button disabled={cambiando} onClick={cambiarClave} style={{ marginTop: 12, width: '100%', background: SEREIN.orange, color: '#fff', border: 0, borderRadius: 6, padding: 10, fontWeight: 600, cursor: 'pointer' }}>{cambiando ? 'Guardando…' : 'Guardar clave y entrar'}</button>
+            <button disabled={cambiando} onClick={cambiarClave} style={{ marginTop: 12, width: '100%', background: SEREIN.orange, color: SEREIN.onOrange, border: 0, padding: 11, fontWeight: 700, cursor: 'pointer', fontFamily: SEREIN.fontDisplay, letterSpacing: '.14em', textTransform: 'uppercase', fontSize: 12 }}>{cambiando ? 'Guardando…' : 'Guardar clave y entrar'}</button>
           </div>
         ) : cargando ? <div style={{ color: SEREIN.textFaint, fontSize: 13 }}>Cargando…</div>
-          : !ots.length ? <div style={{ background: '#fff', border: '1px solid ' + SEREIN.line, borderRadius: 8, padding: 16, fontSize: 13, color: SEREIN.textSoft }}>Todavía no hay ninguna obra publicada para tu cuenta. Si crees que es un error, escríbenos a SEREIN.</div>
+          : !ots.length ? <div style={{ background: SEREIN.panel, border: '1px solid ' + SEREIN.line, padding: 16, fontSize: 13, color: SEREIN.textSoft }}>Todavía no hay ninguna obra publicada para tu cuenta. Si crees que es un error, escríbenos a SEREIN.</div>
           : (
             <>
               {ots.length > 1 && (
-                <select value={otId} onChange={e => setOtId(e.target.value)} style={{ border: '1px solid ' + SEREIN.line, borderRadius: 6, padding: '8px 10px', fontSize: 13, minWidth: 260, marginBottom: 14, background: '#fff' }}>
+                <select value={otId} onChange={e => setOtId(e.target.value)} style={{ border: '1px solid ' + SEREIN.line, padding: '8px 10px', fontSize: 13, minWidth: 260, marginBottom: 14, background: SEREIN.panel2, color: SEREIN.text, fontFamily: SEREIN.fontMono }}>
                   <option value="">Elegir obra…</option>
                   {ots.map(o => <option key={o.id} value={o.id}>{o.codigo} · {o.nombre}</option>)}
                 </select>
               )}
               {datos && datos.ot && <VistaCliente datos={datos} resumen={resumen} modo="cliente" onResponder={responder} usuario={perfil.nombre || email} />}
               {datos && datos.ot && !chat && (
-                <button onClick={() => setChat(true)} title="Pregunta sobre tu obra" style={{ position: 'fixed', right: 18, bottom: 18, background: SEREIN.orange, color: '#fff', border: 0, borderRadius: 999, padding: '12px 18px', fontWeight: 700, fontSize: 13, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8, boxShadow: '0 8px 24px -8px rgba(16,19,21,.5)', zIndex: 800 }}><MessageSquare size={16} /> Pregunta sobre tu obra</button>
+                <button onClick={() => setChat(true)} title="Pregunta sobre tu obra" style={{ position: 'fixed', right: 18, bottom: 18, background: SEREIN.orange, color: SEREIN.onOrange, border: 0, padding: '12px 18px', fontWeight: 700, fontSize: 11.5, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8, boxShadow: '0 0 24px #E8772266', zIndex: 800, fontFamily: SEREIN.fontDisplay, letterSpacing: '.14em', textTransform: 'uppercase' }}><MessageSquare size={16} /> Pregunta sobre tu obra</button>
               )}
               {chat && datos && datos.ot && <ChatMaestro otId={datos.ot.id} otCodigo={datos.ot.codigo} modo="cliente" resumen={resumen} onCerrar={() => setChat(false)} />}
             </>

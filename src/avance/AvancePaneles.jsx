@@ -42,8 +42,8 @@ export function PanelProcesos({ datos, res, recargar }) {
             const col = colorProceso(p)
             const plan = res.plazo ? planProceso(rp, hoy, res.plazo.desplazamiento) : 0
             return (
-              <div key={p.id} style={{ textAlign: 'center', borderTop: '3px solid ' + col, background: S.fog, borderRadius: 8, padding: '8px 4px 6px', position: 'relative' }}>
-                {i < datos.procesos.length - 1 && <span style={{ position: 'absolute', right: -7, top: 14, color: S.textFaint, fontSize: 12 }}>›</span>}
+              <div key={p.id} className="av-fila" style={{ textAlign: 'center', border: '1px solid ' + S.line, borderTop: '2px solid ' + col, background: S.panel2, padding: '8px 4px 6px', position: 'relative', animationDelay: (i * 50) + 'ms' }}>
+                {i < datos.procesos.length - 1 && <span style={{ position: 'absolute', right: -8, top: 14, width: 6, height: 6, borderTop: '1.5px solid ' + S.textSoft, borderRight: '1.5px solid ' + S.textSoft, transform: 'rotate(45deg)', zIndex: 2 }} />}
                 <div style={{ fontFamily: S.fontDisplay, fontWeight: 800, color: col, fontSize: 12.5 }}>{p.codigo}</div>
                 <div style={{ fontSize: 10, color: S.textSoft, height: 26, overflow: 'hidden', lineHeight: 1.2 }}>{p.nombre}</div>
                 <div style={{ display: 'flex', justifyContent: 'center' }}><Estanque p={rp} plan={plan} color={col} alto={110} /></div>
@@ -76,7 +76,7 @@ export function PanelProcesos({ datos, res, recargar }) {
                   <td style={{ padding: '6px 10px' }}>{selLib('interna', li)}</td>
                   <td style={{ padding: '6px 10px' }}>{p.req_lib_externa ? <>{selLib('externa', le)}<div style={{ fontSize: 10.5, color: S.textFaint }}>{p.libera_externo}</div></> : <span style={{ color: S.textFaint }}>no aplica</span>}</td>
                   <td style={{ padding: '6px 10px' }}><Switch on={p.visible_cliente !== false} onChange={v => run(() => api.guardarProceso(p.id, { visible_cliente: v }), v ? 'El cliente ahora ve ' + p.codigo : 'El cliente ya no ve ' + p.codigo)} /></td>
-                  <td style={{ padding: '6px 10px' }}>{ed[p.id] && <Btn tipo="s" onClick={() => guardarFila(p)} style={{ background: S.orange, borderColor: S.orange, color: '#fff' }}>Guardar</Btn>}</td>
+                  <td style={{ padding: '6px 10px' }}>{ed[p.id] && <Btn tipo="s" onClick={() => guardarFila(p)} style={{ background: S.orange, borderColor: S.orange, color: S.onOrange }}>Guardar</Btn>}</td>
                 </tr>
               )
             })}
@@ -104,7 +104,7 @@ export function PanelEDP({ datos, res, recargar, onPDF }) {
         {partidas.map(({ c, fila, av }) => (
           <div key={c} style={{ display: 'grid', gridTemplateColumns: '170px 1fr 90px 110px', gap: 10, alignItems: 'center', padding: '7px 0', borderBottom: '1px solid ' + S.lineSoft, fontSize: 12 }}>
             <span style={{ fontWeight: 600 }}><i style={{ display: 'inline-block', width: 9, height: 9, borderRadius: 2, background: COLOR_PARTIDA[c], marginRight: 6 }} />{fila.nombre}</span>
-            <span style={{ display: 'block', height: 8, background: S.fog2, borderRadius: 4, overflow: 'hidden' }}><i style={{ display: 'block', height: '100%', width: Math.round(av * 100) + '%', background: COLOR_PARTIDA[c] }} /></span>
+            <span style={{ display: 'block', height: 8, background: S.fog2, overflow: 'hidden', WebkitMask: 'repeating-linear-gradient(90deg,#000 0 5px,transparent 5px 7px)', mask: 'repeating-linear-gradient(90deg,#000 0 5px,transparent 5px 7px)' }}><i style={{ display: 'block', height: '100%', width: Math.round(av * 100) + '%', background: COLOR_PARTIDA[c] }} /></span>
             <span style={{ textAlign: 'right', fontFamily: S.fontDisplay, fontWeight: 700 }}>{fmtPct(av)}</span>
             <span style={{ textAlign: 'right', color: S.textSoft }}>{fmtCLP(Number(fila.monto) * av * res.factor)}</span>
           </div>
@@ -180,13 +180,13 @@ export function PanelLibro({ datos, res, recargar, userId }) {
     <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: 14, alignItems: 'start' }}>
       <Card title="Bitácora" right={res.plazo ? <span>inicio vigente <b style={{ color: S.text }}>{fmtFecha(res.plazo.inicio)}</b> · término <b style={{ color: S.text }}>{fmtFecha(res.plazo.termino)}</b>{res.plazo.diasDetencion ? ' · ' + res.plazo.diasDetencion + ' días detenidos' : ''}</span> : null} pad={false}>
         {(datos.libro || []).length === 0 && <Nota style={{ padding: 12 }}>Sin eventos.</Nota>}
-        {(datos.libro || []).map(e => {
+        {(datos.libro || []).map((e, i) => {
           const a = aprobDe(e.id)
           const sinEfecto = res.plazo && res.plazo.sinEfecto.some(x => x.fecha === e.fecha && e.tipo === 'renov' && res.plazo.renovacion !== e.fecha)
           const vencida = a && a.estado === 'pend' && a.vence && a.vence < hoy
           return (
-            <div key={e.id} style={{ display: 'grid', gridTemplateColumns: '74px 1fr auto', gap: 12, padding: '10px 14px', borderBottom: '1px solid ' + S.lineSoft, fontSize: 12.5, background: e.interno ? S.fog : S.paper }}>
-              <div><div style={{ fontFamily: S.fontDisplay, fontWeight: 800, color: S.orangeDark }}>{fmtFecha(e.fecha).slice(0, 5)}</div><div style={{ fontSize: 10.5, color: S.textFaint }}>{String(e.fecha).slice(0, 4)}{e.hasta ? ' → ' + fmtFecha(e.hasta).slice(0, 5) : ''}</div></div>
+            <div key={e.id} className="av-fila" style={{ display: 'grid', gridTemplateColumns: '74px 1fr auto', gap: 12, padding: '10px 14px', borderBottom: '1px solid ' + S.lineSoft, fontSize: 12.5, background: e.interno ? S.panel2 : 'transparent', animationDelay: (Math.min(i, 12) * 40) + 'ms' }}>
+              <div><div style={{ fontFamily: S.fontMono, fontWeight: 500, color: S.orange, fontSize: 11.5 }}>{fmtFecha(e.fecha).slice(0, 5)}</div><div style={{ fontSize: 10.5, color: S.textFaint }}>{String(e.fecha).slice(0, 4)}{e.hasta ? ' → ' + fmtFecha(e.hasta).slice(0, 5) : ''}</div></div>
               <div>
                 <div style={{ fontWeight: 600 }}>{e.titulo} {e.interno && <Pill tono="gris">interno</Pill>} {e.origen_ia && <Pill tono="azul">propuesto por IA</Pill>}</div>
                 {e.detalle && <div style={{ color: S.textSoft }}>{e.detalle}</div>}
@@ -262,8 +262,8 @@ export function PanelRegistros({ datos }) {
   return (
     <Card title="Registros" right="cada parte diario y cada evento dejan su huella aquí" pad={false}>
       {(datos.registros || []).length === 0 && <Nota style={{ padding: 12 }}>Sin registros todavía.</Nota>}
-      {(datos.registros || []).map(r => (
-        <div key={r.id} style={{ display: 'grid', gridTemplateColumns: '80px 1fr auto', gap: 10, padding: '7px 14px', borderBottom: '1px solid ' + S.lineSoft, fontSize: 12.5 }}>
+      {(datos.registros || []).map((r, i) => (
+        <div key={r.id} className="av-fila" style={{ display: 'grid', gridTemplateColumns: '80px 1fr auto', gap: 10, padding: '7px 14px', borderBottom: '1px solid ' + S.lineSoft, fontSize: 12.5, animationDelay: (Math.min(i, 15) * 35) + 'ms' }}>
           <b>{fmtFecha(r.fecha)}</b><span>{r.titulo}{r.detalle && <span style={{ color: S.textSoft }}> · {r.detalle}</span>}{r.respaldo && <span style={{ color: S.textFaint, fontSize: 11 }}> · {r.respaldo}</span>}</span>
           <span><Pill tono={r.origen === 'parte' ? 'naranja' : 'gris'}>{r.origen}</Pill>{r.interno && <Pill tono="gris" style={{ marginLeft: 4 }}>interno</Pill>}</span>
         </div>
@@ -316,8 +316,8 @@ export function PanelCarga({ datos, res, recargar, userId }) {
       </div>
       <Card title={'Partes cargados (' + (datos.partes || []).length + ')'} right={res.ritmo ? <span>ritmo medido <b style={{ color: S.text }}>{res.ritmo.toLocaleString('es-CL', { maximumFractionDigits: 1 })} t/semana</b></span> : 'sin ritmo todavía'} pad={false}>
         {(datos.partes || []).length === 0 && <Nota style={{ padding: 12 }}>Todavía no hay partes. El avance de cada proceso sale solo de lo que cargues aquí.</Nota>}
-        {(datos.partes || []).map(pt => { const pr = datos.procesos.find(x => x.id === pt.proceso_id); return (
-          <div key={pt.id} style={{ display: 'grid', gridTemplateColumns: '78px 48px 1fr auto auto', gap: 10, padding: '7px 14px', borderBottom: '1px solid ' + S.lineSoft, fontSize: 12.5, alignItems: 'center' }}>
+        {(datos.partes || []).map((pt, i) => { const pr = datos.procesos.find(x => x.id === pt.proceso_id); return (
+          <div key={pt.id} className="av-fila" style={{ display: 'grid', gridTemplateColumns: '78px 48px 1fr auto auto', gap: 10, padding: '7px 14px', borderBottom: '1px solid ' + S.lineSoft, fontSize: 12.5, alignItems: 'center', animationDelay: (Math.min(i, 15) * 35) + 'ms' }}>
             <span>{fmtFecha(pt.fecha)}</span><b style={{ color: pr ? colorProceso(pr) : S.text, fontFamily: S.fontDisplay }}>{pr?.codigo}</b>
             <span><b>{Number(pt.cantidad).toLocaleString('es-CL')} {pr?.unidad}</b>{pt.zona && ' · ' + pt.zona}{pt.detalle && <span style={{ color: S.textSoft }}> · {pt.detalle}</span>}</span>
             <span style={{ color: S.textFaint, fontSize: 11 }}>{[pt.responsable, pt.n_parte].filter(Boolean).join(' · ')}</span>
@@ -352,7 +352,7 @@ export function PanelPropuestas({ datos, res, recargar, onActualizar, actualizan
   }
   return (
     <div style={{ display: 'grid', gridTemplateColumns: '1.6fr 1fr', gap: 14, alignItems: 'start' }}>
-      <Card title={<>Propuestas del sistema {props.length > 0 && <span style={{ background: S.orange, color: '#fff', borderRadius: 11, padding: '0 8px', fontSize: 11.5, marginLeft: 6 }}>{props.length}</span>}</>} right={<><span>nada se aplica hasta que lo confirmes</span><Msg m={msg} />{props.length > 1 && <Btn tipo="s" onClick={confirmarTodas}>Confirmar todas</Btn>}</>} pad={false}>
+      <Card title={<>Propuestas del sistema {props.length > 0 && <span style={{ background: S.orange, color: S.onOrange, padding: '0 8px', fontSize: 11, marginLeft: 6, fontFamily: S.fontMono, boxShadow: '0 0 10px ' + S.orange }}>{props.length}</span>}</>} right={<><span>nada se aplica hasta que lo confirmes</span><Msg m={msg} />{props.length > 1 && <Btn tipo="s" onClick={confirmarTodas}>Confirmar todas</Btn>}</>} pad={false}>
         {props.length === 0 && <Nota style={{ padding: 14 }}>No hay propuestas pendientes. Pulsa «Actualizar proyecto» para que el sistema relea la carpeta de Drive y los correos del cliente.</Nota>}
         {props.map(pr => { const [t, tono] = TIPO_PROP[pr.tipo] || ['', 'gris']; const enEd = ed && ed.id === pr.id; return (
           <div key={pr.id} style={{ padding: '10px 16px', borderBottom: '1px solid ' + S.lineSoft }}>
@@ -362,7 +362,7 @@ export function PanelPropuestas({ datos, res, recargar, onActualizar, actualizan
               <div style={{ display: 'flex', gap: 6 }}><Btn tipo="ok" style={{ padding: '4px 9px', fontSize: 11 }} onClick={() => confirmar(pr)}>Confirmar</Btn><Btn tipo="s" onClick={() => setEd(enEd ? null : { id: pr.id, datos: { ...(pr.datos || {}) } })}>{enEd ? 'Cerrar' : 'Editar'}</Btn><Btn tipo="no" style={{ padding: '4px 9px', fontSize: 11 }} onClick={() => descartar(pr)}>Descartar</Btn></div>
             </div>
             {enEd && (
-              <div style={{ marginTop: 10, background: S.fog, borderRadius: 8, padding: 12, display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
+              <div style={{ marginTop: 10, background: S.panel2, border: '1px solid ' + S.line, padding: 12, display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
                 {pr.tipo === 'evento' && <><Campo label="Tipo"><select value={ed.datos.tipo || 'com'} onChange={e => setD('tipo', e.target.value)} style={inp}>{Object.entries(TIPOS_EVENTO).filter(([k]) => k !== 'ini').map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Campo>{campoEd('fecha', 'Fecha', 'date')}{campoEd('hasta', 'Hasta', 'date')}<Campo label="Título" style={{ gridColumn: '1 / -1' }}><input value={ed.datos.titulo ?? pr.titulo} onChange={e => setD('titulo', e.target.value)} style={inp} /></Campo>{campoEd('detalle', 'Detalle')}{campoEd('respaldo', 'Respaldo')}<label style={{ fontSize: 12, alignSelf: 'end' }}><input type="checkbox" checked={!!ed.datos.interno} onChange={e => setD('interno', e.target.checked)} /> Solo interno</label></>}
                 {pr.tipo === 'documento' && <>{campoEd('paso', 'Paso')}<Campo label="Título" style={{ gridColumn: '2 / -1' }}><input value={ed.datos.titulo ?? pr.titulo} onChange={e => setD('titulo', e.target.value)} style={inp} /></Campo><Campo label="Enlace" style={{ gridColumn: '1 / 3' }}><input value={ed.datos.url ?? ''} onChange={e => setD('url', e.target.value)} style={inp} /></Campo><label style={{ fontSize: 12, alignSelf: 'end' }}><input type="checkbox" checked={!!ed.datos.interno} onChange={e => setD('interno', e.target.checked)} /> Solo interno</label></>}
                 {pr.tipo === 'avance' && <><Campo label="Proceso"><select value={ed.datos.proceso || ''} onChange={e => setD('proceso', e.target.value)} style={inp}>{datos.procesos.map(x => <option key={x.codigo} value={x.codigo}>{x.codigo} · {x.nombre} ({x.unidad})</option>)}</select></Campo>{campoEd('fecha', 'Fecha', 'date')}{campoEd('cantidad', 'Cantidad')}{campoEd('zona', 'Zona')}{campoEd('detalle', 'Detalle')}{campoEd('respaldo', 'Respaldo')}</>}
