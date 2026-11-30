@@ -40,6 +40,7 @@ const OrganigramaModule = lazy(() => import('./OrganigramaModule.jsx'))
 const CRMModule = lazy(() => import('./CRMModule.jsx'))
 const CreditoModule = lazy(() => import('./CreditoModule.jsx'))
 const CorreosModule = lazy(() => import('./CorreosModule.jsx'))
+const UsuariosModule = lazy(() => import('./UsuariosModule.jsx'))
 const RevisionContableModule = lazy(() => import('./RevisionContableModule.jsx'))
 const InventarioModule = lazy(() => import('./InventarioModule.jsx'))
 const CargandoModulo = () => <div style={{ padding: 28, color: '#6B7580', fontSize: 13 }}>Cargando módulo…</div>
@@ -234,13 +235,17 @@ export default function Dashboard({ perfil, email, onLogout }) {
     'INVENTARIO',
     ...(esGerencia ? ['PARAMETROS'] : []),
   ]
-  const ORDEN_MODULOS = ['TODAS', 'ORGANIGRAMA', 'CRM', 'ASESOR', 'Santa Rosa', 'Istria', 'GESTION_PROYECTOS', 'CALENDARIO_PAGOS', 'FINANZAS', 'ORDENES_COMPRA', 'PAGOS', 'LIBRO_COMPRAS', 'LIBRO_VENTAS', 'REVISION_CONTABLE', 'CARTOLAS_BANCARIAS', 'TRAZABILIDAD', 'AVANCE', 'CORREOS', 'COTIZADOR', 'CLIENTES', 'CREDITO', 'CONTACTOS', 'COMPRAS_OP', 'PRODUCCION', 'GESTION_OT', 'ASISTENCIA', 'INVENTARIO', 'PARAMETROS']
+  const ORDEN_MODULOS = ['TODAS', 'ORGANIGRAMA', 'CRM', 'ASESOR', 'Santa Rosa', 'Istria', 'GESTION_PROYECTOS', 'CALENDARIO_PAGOS', 'FINANZAS', 'ORDENES_COMPRA', 'PAGOS', 'LIBRO_COMPRAS', 'LIBRO_VENTAS', 'REVISION_CONTABLE', 'CARTOLAS_BANCARIAS', 'TRAZABILIDAD', 'AVANCE', 'CORREOS', 'COTIZADOR', 'CLIENTES', 'CREDITO', 'CONTACTOS', 'COMPRAS_OP', 'PRODUCCION', 'GESTION_OT', 'ASISTENCIA', 'INVENTARIO', 'PARAMETROS', 'USUARIOS']
   // INVENTARIO se agrega siempre para los perfiles con lista blanca de
   // modulos (varios supervisores lo necesitan aunque no este en su lista) —
   // perfil.ocultar_inventario es la excepcion explicita para un perfil que
   // de verdad no debe ver nada mas que su lista (default false, no cambia
   // nada para nadie que no tenga esta columna en true).
   if (modulosPerfil) tabs = ORDEN_MODULOS.filter(c => (c === 'INVENTARIO' && !perfil.ocultar_inventario) || modulosPerfil.includes(c))
+  // Usuarios y permisos: solo Administración, o a quien ella le marque USUARIOS
+  // en su lista de módulos (la función de servidor aplica la misma regla).
+  const gestionaUsuarios = _email === 'administracion@sereinspa.com' || !!(modulosPerfil && modulosPerfil.includes('USUARIOS'))
+  if (gestionaUsuarios && !tabs.includes('USUARIOS')) tabs = [...tabs, 'USUARIOS']
   // Recuerda la ultima pestana usada para que, si el panel se remonta por
   // algo ajeno (ej. un parpadeo de sesion al cambiar de pestana del navegador),
   // no caiga siempre en la primera pestana de la lista (que puede ser Asesor IA).
@@ -890,7 +895,7 @@ export default function Dashboard({ perfil, email, onLogout }) {
     )
   }
 
-  const nombreTab = t => t === 'ASESOR' ? 'Asesor IA' : t === 'TODAS' ? 'Consolidado' : t === 'ORGANIGRAMA' ? '🗂️ Organigrama' : t === 'CRM' ? '📞 CRM' : t === 'GESTION_PROYECTOS' ? 'Proyectos' : t === 'GESTION_OT' ? '🔧 Órdenes de Trabajo' : t === 'ASISTENCIA' ? '👷 Asistencia' : t === 'FINANZAS' ? '💰 Finanzas' : t === 'CALENDARIO_PAGOS' ? '🗓️ Pagos' : t === 'PAGOS' ? '💵 Proveedores y Pagos' : t === 'ORDENES_COMPRA' ? '🧾 Órdenes de Compra' : t === 'TRAZABILIDAD' ? '🔗 Trazabilidad y Alertas' : t === 'AVANCE' ? '🏗️ Avance de obra' : t === 'INVENTARIO' ? '📦 Inventario' : t === 'PARAMETROS' ? '🧮 Parámetros' : t === 'CLIENTES' ? '🏢 Resumen ventas por cliente' : t === 'CONTACTOS' ? '📇 Clientes y Proveedores' : t === 'COTIZADOR' ? '📋 Cotizaciones' : t === 'PRODUCCION' ? '🏭 Producción' : t === 'COMPRAS_OP' ? '🛒 Compras Operativas' : t === 'LIBRO_COMPRAS' ? 'Libro de Compras' : t === 'LIBRO_VENTAS' ? 'Libro de Ventas' : t === 'REVISION_CONTABLE' ? 'Revisión contable' : t === 'CORREOS' ? 'Correos: OC y cotizaciones' : t === 'CREDITO' ? 'Crédito de clientes' : t === 'CARTOLAS_BANCARIAS' ? 'Cartolas Bancarias' : t
+  const nombreTab = t => t === 'ASESOR' ? 'Asesor IA' : t === 'TODAS' ? 'Consolidado' : t === 'ORGANIGRAMA' ? '🗂️ Organigrama' : t === 'CRM' ? '📞 CRM' : t === 'GESTION_PROYECTOS' ? 'Proyectos' : t === 'GESTION_OT' ? '🔧 Órdenes de Trabajo' : t === 'ASISTENCIA' ? '👷 Asistencia' : t === 'FINANZAS' ? '💰 Finanzas' : t === 'CALENDARIO_PAGOS' ? '🗓️ Pagos' : t === 'PAGOS' ? '💵 Proveedores y Pagos' : t === 'ORDENES_COMPRA' ? '🧾 Órdenes de Compra' : t === 'TRAZABILIDAD' ? '🔗 Trazabilidad y Alertas' : t === 'AVANCE' ? '🏗️ Avance de obra' : t === 'INVENTARIO' ? '📦 Inventario' : t === 'PARAMETROS' ? '🧮 Parámetros' : t === 'CLIENTES' ? '🏢 Resumen ventas por cliente' : t === 'CONTACTOS' ? '📇 Clientes y Proveedores' : t === 'COTIZADOR' ? '📋 Cotizaciones' : t === 'PRODUCCION' ? '🏭 Producción' : t === 'COMPRAS_OP' ? '🛒 Compras Operativas' : t === 'LIBRO_COMPRAS' ? 'Libro de Compras' : t === 'LIBRO_VENTAS' ? 'Libro de Ventas' : t === 'REVISION_CONTABLE' ? 'Revisión contable' : t === 'CORREOS' ? 'Correos: OC y cotizaciones' : t === 'CREDITO' ? 'Crédito de clientes' : t === 'CARTOLAS_BANCARIAS' ? 'Cartolas Bancarias' : t === 'USUARIOS' ? '👥 Usuarios y permisos' : t
 
   return (
     <div style={{ display: 'flex', minHeight: 'var(--alto-pantalla)', background: THEME.bg, fontFamily: THEME.font }}>
@@ -980,6 +985,8 @@ export default function Dashboard({ perfil, email, onLogout }) {
           <Suspense fallback={<CargandoModulo />}><CartolasBancariasModule esGerencia={esGerencia} /></Suspense>
         ) : (areaSel === 'INVENTARIO') ? (
           <Suspense fallback={<CargandoModulo />}><InventarioModule inventario={inventario} setInventario={setInventario} movimientos={invMov} setMovimientos={setInvMov} usuario={email} /></Suspense>
+        ) : areaSel === 'USUARIOS' && gestionaUsuarios ? (
+          <Suspense fallback={<CargandoModulo />}><UsuariosModule email={email} /></Suspense>
         ) : esModuloParams && puedeVer('PARAMETROS') ? (
           <ParametrosModule params={params} setParams={setParams} />
         ) : esModuloCorreos && puedeVer('CORREOS') ? (

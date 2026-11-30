@@ -56,6 +56,9 @@ export default function App() {
   const [reintentoPerfil, setReintentoPerfil] = useState(0)
   const [sincronizado, setSincronizado] = useState(false)
   const [recovery, setRecovery] = useState(false)
+  // Cuentas creadas desde «Usuarios y permisos» nacen con una clave inicial y
+  // user_metadata.debe_cambiar_clave = true: antes de ver nada deben fijar la suya.
+  const [claveLista, setClaveLista] = useState(false)
   const [hayVersionNueva, setHayVersionNueva] = useState(false)
 
   // Cuando se publica un arreglo, las pestanas ya abiertas siguen corriendo
@@ -186,6 +189,7 @@ export default function App() {
 
   if (cargando) return <Pantalla msg="Cargando…" />
   if (recovery && session) return <NuevaClave onListo={() => setRecovery(false)} />
+  if (session && !claveLista && session.user && session.user.user_metadata && session.user.user_metadata.debe_cambiar_clave === true) return <NuevaClave primerIngreso onListo={() => setClaveLista(true)} />
   if (!session) return <Login />
   if (errorPerfil) return (
     <Pantalla
@@ -241,7 +245,7 @@ function Pantalla({ msg, accion, accionTxt, accionSecundaria, accionSecundariaTx
 
 // Pantalla de recuperacion: aparece cuando el usuario llega desde el enlace
 // "Olvidaste tu contrasena" del correo. Permite fijar una nueva contrasena.
-function NuevaClave({ onListo }) {
+function NuevaClave({ onListo, primerIngreso = false }) {
   const [p1, setP1] = useState('')
   const [p2, setP2] = useState('')
   const [err, setErr] = useState('')
@@ -259,7 +263,8 @@ function NuevaClave({ onListo }) {
     if (p1.length < 6) { setErr('La contraseña debe tener al menos 6 caracteres.'); return }
     if (p1 !== p2) { setErr('Las contraseñas no coinciden.'); return }
     setCargando(true)
-    const { error } = await supabase.auth.updateUser({ password: p1 })
+    // data: apaga la marca de «debe cambiar clave» que pone gestionar-usuarios.
+    const { error } = await supabase.auth.updateUser({ password: p1, data: { debe_cambiar_clave: false } })
     setCargando(false)
     if (error) setErr('No se pudo actualizar: ' + error.message)
     else setOk(true)
@@ -280,7 +285,8 @@ function NuevaClave({ onListo }) {
             </>
           ) : (
             <>
-              <div style={{ fontFamily: SEREIN.fontDisplay, fontWeight: 600, fontSize: 18, textTransform: 'uppercase', marginBottom: 14 }}>Crear nueva contraseña</div>
+              <div style={{ fontFamily: SEREIN.fontDisplay, fontWeight: 600, fontSize: 18, textTransform: 'uppercase', marginBottom: 14 }}>{primerIngreso ? 'Elige tu contraseña' : 'Crear nueva contraseña'}</div>
+              {primerIngreso && <p style={{ fontSize: 13, color: '#5A636E', lineHeight: 1.5, margin: '0 0 14px' }}>Entraste con la clave inicial que te entregó Administración. Por seguridad, fija ahora una contraseña propia.</p>}
               <label style={{ fontSize: 12, fontWeight: 600, letterSpacing: 0.5 }}>NUEVA CONTRASEÑA</label>
               <input type="password" value={p1} onChange={e => setP1(e.target.value)} placeholder="••••••••" style={inputBase} />
               <label style={{ fontSize: 12, fontWeight: 600, letterSpacing: 0.5 }}>REPETIR CONTRASEÑA</label>
