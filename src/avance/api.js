@@ -143,3 +143,11 @@ export async function quitarIFC(ot_id, ruta) {
   if (ruta) { const { error } = await supabase.storage.from(BUCKET_MODELOS).remove([ruta]); if (error) throw error }
   await actualizarOT(ot_id, { ifc_path: null, ifc_nombre: null, ifc_subido_en: null })
 }
+
+// Crea (o reutiliza) la carpeta de la OT en la Unidad compartida del ERP: Proyectos / «OT · nombre» / subcarpetas.
+export async function crearCarpetaDrive(ot_id) {
+  const { data, error } = await supabase.functions.invoke('avance-drive', { body: { ot_id } })
+  if (error) throw new Error(error.message || String(error))
+  if (!data || data.ok === false) throw new Error((data && data.error) || 'La función no respondió')
+  return data
+}
