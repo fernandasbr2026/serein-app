@@ -266,6 +266,7 @@ function PanelConfig({ datos, res, recargar, otsERP }) {
   const ot = datos.ot
   const [f, setF] = useState(() => ({ codigo: ot.codigo, nombre: ot.nombre, cliente: ot.cliente || '', fecha_inicio_contractual: ot.fecha_inicio_contractual, plazo_dias: ot.plazo_dias, kg_contrato: ot.kg_contrato, precio_contrato: ot.precio_contrato, suma_partidas: ot.suma_partidas, anticipo: ot.anticipo, retencion_pct: Math.round(Number(ot.retencion_pct) * 10000) / 100, amortizacion: ot.amortizacion, amortizacion_pct: Math.round(Number(ot.amortizacion_pct) * 10000) / 100, multa_dia: ot.multa_dia, drive_folder_id: ot.drive_folder_id || '', remitentes: (ot.remitentes_cliente || []).join(', '), correo_cliente: ot.correo_cliente || '' }))
   const [msg, setMsg] = useState('')
+  const [creandoCarpeta, setCreandoCarpeta] = useState(false)
   const [perfiles, setPerfiles] = useState([])
   const [partidas, setPartidas] = useState(() => Object.fromEntries((datos.partidas || []).map(p => [p.id, p.monto])))
   useEffect(() => { api.listarPerfilesInternos().then(setPerfiles).catch(() => {}) }, [])
@@ -315,11 +316,17 @@ function PanelConfig({ datos, res, recargar, otsERP }) {
 
       <Card title="Fuentes que lee el sistema" right={<Btn tipo="p" onClick={guardarFuentes}>Guardar fuentes</Btn>}>
         <div style={col2}>
-          <Campo label="Carpeta de Drive (id o enlace)" style={{ gridColumn: '1 / 3' }}><input value={f.drive_folder_id} onChange={set('drive_folder_id')} style={inp} placeholder="https://drive.google.com/drive/folders/…" /></Campo>
+          <Campo label="Carpeta de Drive (id o enlace)" style={{ gridColumn: '1 / 3' }}>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <input value={f.drive_folder_id} onChange={set('drive_folder_id')} style={{ ...inp, flex: 1 }} placeholder="Pulsa «Crear carpeta» o pega un enlace" />
+              <Btn tipo="s" disabled={creandoCarpeta} title="Crea la carpeta de esta OT dentro de Proyectos en la Unidad compartida del ERP, con sus subcarpetas" onClick={async () => { setCreandoCarpeta(true); setMsg(''); try { const r = await api.crearCarpetaDrive(ot.id); setF(s => ({ ...s, drive_folder_id: r.enlace })); setMsg((r.nueva ? 'Carpeta creada en Drive: ' : 'La carpeta ya existía en Drive: ') + r.nombre); recargar() } catch (e) { setMsg('ERROR: ' + api.errorLegible(e)) } finally { setCreandoCarpeta(false) } }}>{creandoCarpeta ? 'Creando…' : f.drive_folder_id ? 'Ver / reparar' : 'Crear carpeta'}</Btn>
+              {f.drive_folder_id && <a href={/^https?:/.test(f.drive_folder_id) ? f.drive_folder_id : 'https://drive.google.com/drive/folders/' + f.drive_folder_id} target="_blank" rel="noreferrer" style={{ alignSelf: 'center', fontSize: 12, color: S.orangeDark, whiteSpace: 'nowrap' }}>Abrir en Drive</a>}
+            </div>
+          </Campo>
           <Campo label="Correo de contacto del cliente"><input value={f.correo_cliente} onChange={set('correo_cliente')} style={inp} /></Campo>
           <Campo label="Remitentes del cliente a leer (separados por coma)" style={{ gridColumn: '1 / -1' }}><input value={f.remitentes} onChange={set('remitentes')} style={inp} placeholder="ito@cliente.cl, obras@cliente.cl" /></Campo>
         </div>
-        <Nota style={{ marginTop: 8 }}>Última lectura: {ot.ultima_lectura ? new Date(ot.ultima_lectura).toLocaleString('es-CL') : 'nunca'}. En la fase 2 el botón «Actualizar proyecto» leerá esta carpeta y estos remitentes y te propondrá eventos, documentos y ajustes para confirmar.</Nota>
+        <Nota style={{ marginTop: 8 }}>Última lectura: {ot.ultima_lectura ? new Date(ot.ultima_lectura).toLocaleString('es-CL') : 'nunca'}. «Actualizar proyecto» lee esta carpeta (y sus subcarpetas) y estos remitentes, y te propone eventos, documentos y ajustes para confirmar. Las carpetas creadas por el sistema viven en la Unidad compartida del ERP → Proyectos.</Nota>
       </Card>
 
       <Card title="Quién puede entrar a esta OT (equipo SEREIN)" right="admin edita todo · operador carga avance y eventos">
@@ -359,6 +366,8 @@ function NuevaOT({ otsERP, onCerrar, onCreada }) {
       const partidas = PARTIDAS.map(c => ({ codigo: c, nombre: PARTIDAS_NOMBRE[c], monto: num(f.partidas[c]) }))
       const suma = num(f.suma_partidas) || partidas.reduce((a, p) => a + p.monto, 0)
       const id = await api.crearOT({ codigo: f.codigo.trim(), nombre: f.nombre.trim(), cliente: f.cliente.trim() || null, fecha_inicio_contractual: f.fecha_inicio_contractual, plazo_dias: Math.round(num(f.plazo_dias)), kg_contrato: kg, precio_contrato: num(f.precio_contrato), suma_partidas: suma, anticipo: num(f.anticipo), retencion_pct: num(f.retencion_pct) / 100, amortizacion: f.amortizacion, amortizacion_pct: num(f.amortizacion_pct) / 100, multa_dia: num(f.multa_dia), drive_folder_id: f.drive_folder_id.trim() || null, remitentes_cliente: f.remitentes.split(/[,;\s]+/).map(s => s.trim()).filter(Boolean), correo_cliente: f.correo_cliente.trim() || null, partidas, procesos })
+      // La carpeta de Drive se crea sola dentro de Proyectos (Unidad compartida del ERP), salvo que haya pegado un enlace propio.
+      if (!f.drive_folder_id.trim()) { try { await api.crearCarpetaDrive(id) } catch (e) { console.warn('carpeta Drive', e) } }
       await onCreada(id)
     } catch (e) { setErr(api.errorLegible(e)) } finally { setCreando(false) }
   }
@@ -391,7 +400,7 @@ function NuevaOT({ otsERP, onCerrar, onCreada }) {
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 10 }}>{PARTIDAS.map(c => <Campo key={c} label={PARTIDAS_NOMBRE[c]}><input inputMode="decimal" value={f.partidas[c]} onChange={e => setF(s => ({ ...s, partidas: { ...s.partidas, [c]: e.target.value } }))} style={inp} /></Campo>)}</div>
           </>)}
           {paso === 1 && (<>
-            <Campo label="Carpeta de Drive de la obra (enlace o id)"><input value={f.drive_folder_id} onChange={set('drive_folder_id')} style={inp} placeholder="https://drive.google.com/drive/folders/…" /></Campo>
+            <Campo label="Carpeta de Drive (opcional: si la dejas vacía, el sistema la crea solo en Proyectos)"><input value={f.drive_folder_id} onChange={set('drive_folder_id')} style={inp} placeholder="Se crea sola al guardar" /></Campo>
             <Nota>Es la carpeta que el sistema leerá en la fase 2 (contrato, planos, calidad). Puedes dejarla vacía y agregarla después en Configuración.</Nota>
           </>)}
           {paso === 2 && (<>
