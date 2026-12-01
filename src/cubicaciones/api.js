@@ -25,6 +25,13 @@ export async function crear(datos) {
 }
 export async function guardarCabecera(id, datos) { const { error } = await supabase.from('cubicaciones').update(datos).eq('id', id); if (error) throw error }
 export async function eliminar(id) { const { error } = await supabase.from('cubicaciones').delete().eq('id', id); if (error) throw error }
+// Elimina la cubicación completa: primero las fotos del bucket, luego la fila (las marcas caen en cascada).
+export async function eliminarCompleta(id) {
+  const marcas = await sel(supabase.from('cubicacion_marcas').select('fotos').eq('cubicacion_id', id))
+  const rutas = marcas.flatMap(m => (m.fotos || []).map(f => f.path)).filter(Boolean)
+  if (rutas.length) await supabase.storage.from('fotos-ot').remove(rutas).catch(() => {})
+  await eliminar(id)
+}
 
 // Guarda todas las marcas de una cubicación (borra las que ya no están) y actualiza los totales de la cabecera.
 export async function guardarMarcas(cubicacionId, marcas) {
