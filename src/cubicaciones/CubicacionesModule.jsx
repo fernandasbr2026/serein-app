@@ -41,6 +41,11 @@ export default function CubicacionesModule({ ots = [], email, otInicial = null, 
       setLista(l => [c, ...l]); setAbierta(c.id)
     } catch (e) { setError(api.errorLegible(e)) }
   }
+  const eliminarDeLista = async (e, c) => {
+    e.stopPropagation()
+    if (!window.confirm('¿Eliminar la cubicación ' + c.numero + (c.cliente ? ' · ' + c.cliente : '') + ' con todas sus marcas y fotos? Esta acción no se puede deshacer.')) return
+    try { await api.eliminarCompleta(c.id); setLista(l => l.filter(x => x.id !== c.id)) } catch (err) { setError(api.errorLegible(err)) }
+  }
   if (cargando) return <div style={{ padding: 28, color: T.tf, fontSize: 13 }}>Cargando cubicaciones…</div>
   if (abierta) return <Editor id={abierta} ots={ots} email={email} movil={movil} onVolver={() => { setAbierta(null); cargarLista() }} />
   const texto = q.trim().toLowerCase()
@@ -59,7 +64,7 @@ export default function CubicacionesModule({ ots = [], email, otInicial = null, 
           <div key={c.id} role="button" tabIndex={0} onClick={() => setAbierta(c.id)} onKeyDown={e => e.key === 'Enter' && setAbierta(c.id)} style={{ background: '#fff', border: '1px solid ' + T.line, borderRadius: 10, padding: '12px 14px', cursor: 'pointer', boxShadow: '0 1px 2px rgba(16,19,21,.04)' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'flex-start' }}>
               <div><div style={{ fontFamily: T.disp, fontWeight: 800, fontSize: 15 }}><span style={{ color: T.od }}>{c.numero}</span> · {c.cliente || 'Sin cliente'}</div><div style={{ fontSize: 12, color: T.ts, marginTop: 2 }}>{fmtFecha(c.fecha)}{c.ot_numero ? ' · OT ' + c.ot_numero : ' · sin OT'}{c.gd ? ' · GD ' + c.gd : ''}{c.cubico ? ' · ' + c.cubico : ''}</div></div>
-              {c.estado === 'cerrada' ? <Pill tono="verde">cerrada</Pill> : <Pill tono="naranja">borrador</Pill>}
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>{c.estado === 'cerrada' ? <Pill tono="verde">cerrada</Pill> : <Pill tono="naranja">borrador</Pill>}<button onClick={e => eliminarDeLista(e, c)} title="Eliminar cubicación" style={{ border: '1px solid ' + T.line, background: '#fff', borderRadius: 7, padding: '4px 6px', cursor: 'pointer', color: T.r, display: 'inline-flex' }}><Trash2 size={13} /></button></div>
             </div>
             <div style={{ display: 'flex', gap: 16, marginTop: 10, alignItems: 'baseline' }}>
               <div style={{ fontFamily: T.disp, fontWeight: 800, fontSize: 22, color: T.od }}>{fmt(Number(c.total_m2))} <span style={{ fontSize: 12, color: T.ts, fontWeight: 600 }}>m²</span></div>
@@ -120,6 +125,10 @@ function Editor({ id, ots, email, movil, onVolver }) {
   const otsFiltradas = buscarOT.trim() ? ots.filter(o => otTexto(o).toLowerCase().includes(buscarOT.trim().toLowerCase())).slice(0, 12) : []
   const imprimir = () => imprimirCubicacion(cab, marcas, tot, ot)
   const excel = () => excelCubicacion(cab, marcas, tot, ot)
+  const eliminarCub = async () => {
+    if (!window.confirm('¿Eliminar la cubicación ' + cab.numero + ' con sus ' + marcas.length + ' marca(s) y fotos? Esta acción no se puede deshacer.')) return
+    try { await api.eliminarCompleta(cab.id); onVolver() } catch (e) { setMsg('ERROR: ' + api.errorLegible(e)) }
+  }
   if (!cab) return <div style={{ padding: 28, color: T.tf }}>{msg || 'Abriendo cubicación…'}</div>
 
   const cabecera = (
@@ -145,6 +154,7 @@ function Editor({ id, ots, email, movil, onVolver }) {
         <tbody>{marcas.map((m, i) => { const r = totalesMarca(m); const td = { padding: '6px 8px', borderBottom: '1px solid #EEF1F4', textAlign: 'right' }; return <tr key={i}><td style={{ ...td, textAlign: 'left' }}><b>{m.nombre || 'Marca ' + (i + 1)}</b></td><td style={td}>{(m.fotos || []).length}</td><td style={td}>{r.piezas}</td><td style={td}>{fmt(r.extPieza)}</td><td style={td}>{fmt(r.intPieza)}</td><td style={td}>{fmt(r.extTotal)}</td><td style={td}>{fmt(r.intTotal)}</td><td style={{ ...td, fontWeight: 700 }}>{fmt(r.total)}</td></tr> })}
           <tr style={{ background: T.os }}><td style={{ padding: '8px', fontWeight: 800 }}>TOTAL</td><td></td><td style={{ padding: 8, textAlign: 'right', fontWeight: 700 }}>{tot.piezas}</td><td></td><td></td><td style={{ padding: 8, textAlign: 'right', fontWeight: 700 }}>{fmt(tot.ext)}</td><td style={{ padding: 8, textAlign: 'right', fontWeight: 700 }}>{fmt(tot.int)}</td><td style={{ padding: 8, textAlign: 'right', fontWeight: 800, fontSize: 16, color: T.od }}>{fmt(tot.total)}</td></tr></tbody></table></div>
       <div style={{ display: 'flex', gap: 8, marginTop: 12, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+        <Btn onClick={eliminarCub} style={{ color: T.r, marginRight: 'auto' }}><Trash2 size={13} /> Eliminar cubicación</Btn>
         <Btn onClick={excel}><FileSpreadsheet size={13} /> Excel</Btn><Btn onClick={imprimir}><Printer size={13} /> PDF de la cubicación</Btn>
         {cab.estado === 'cerrada' ? <Btn onClick={() => setC('estado', 'borrador')}>Reabrir</Btn> : <Btn tipo="p" onClick={async () => { setC('estado', 'cerrada'); await new Promise(r => setTimeout(r, 0)); guardar() }}><Save size={13} /> Guardar y cerrar</Btn>}
       </div>
@@ -181,7 +191,7 @@ function Editor({ id, ots, email, movil, onVolver }) {
         {marcas.length === 0 && <div style={{ fontSize: 12.5, color: T.ts, margin: '4px 0 10px' }}>Todavía no hay marcas. Pulsa «Agregar marca»: le pones nombre, foto y medidas.</div>}
         <div style={{ position: 'sticky', bottom: 8, zIndex: 5, margin: '6px 0 12px' }}><Btn tipo="g" style={{ width: '100%', justifyContent: 'center', padding: 13, fontSize: 15, boxShadow: '0 8px 24px -8px rgba(16,19,21,.45)' }} onClick={agregarMarca}><Plus size={16} /> Agregar marca</Btn></div>
         <div style={{ background: T.os, borderRadius: 8, padding: '10px 12px', marginTop: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}><div><Lbl style={{ marginBottom: 0 }}>Total cubicación</Lbl><div style={{ fontFamily: T.disp, fontWeight: 800, fontSize: 22, color: T.od }}>{fmt(tot.total)} m²</div><div style={{ fontSize: 11, color: T.ts }}>ext {fmt(tot.ext)} · int {fmt(tot.int)} · {tot.piezas} piezas</div></div><Btn tipo="p" onClick={() => guardar()} disabled={guardando}><Save size={13} /> Guardar</Btn></div>
-        <div style={{ display: 'flex', gap: 8, marginTop: 10 }}><Btn onClick={imprimir}><Printer size={13} /> PDF</Btn><Btn onClick={excel}><FileSpreadsheet size={13} /> Excel</Btn></div>
+        <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}><Btn onClick={imprimir}><Printer size={13} /> PDF</Btn><Btn onClick={excel}><FileSpreadsheet size={13} /> Excel</Btn><Btn onClick={eliminarCub} style={{ color: T.r, marginLeft: 'auto' }}><Trash2 size={13} /> Eliminar</Btn></div>
       </div>
     )
   }
