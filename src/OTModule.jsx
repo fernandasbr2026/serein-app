@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react'
 import { num } from './numeros.js'
+import { CubicacionesDeOT } from './cubicaciones/CubicacionesModule.jsx'
 import { ChevronDown, ChevronUp, Plus, Trash2, X, Ruler, Paintbrush, FileText, Receipt, ShoppingCart, CircleDollarSign, Download, Camera, Search, RotateCcw, Lock, Unlock, CalendarDays, Save, TrendingUp, Pencil } from 'lucide-react'
 import * as XLSX from 'xlsx'
 import { descargarOTDesdeOT } from './CotizacionesModule.jsx'
@@ -2857,6 +2858,7 @@ function TarjetaOT({ pp = null, setPp = null, comprasOp = [], ot, onUpdate, onUp
           <div style={{ marginTop: 14, borderTop: '1px dashed #DFE4EA', paddingTop: 12 }}>
             <FotosOT ot={ot} onUpdate={onUpdate} />
           </div>
+          <CubicacionesDeOT otNumero={ot.numero} onAbrir={(numero, id) => window.dispatchEvent(new CustomEvent('serein:cubicar', { detail: { ot: { numero, cliente: ot.cliente, area: ot.area || ot.sede, nombre: ot.nombre || ot.proyecto }, id: id || null } }))} />
 
           <div style={{ marginTop: 14, display: 'flex', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
             <button onClick={() => descargarOTDesdeOT(ot)}
