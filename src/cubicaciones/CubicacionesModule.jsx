@@ -7,8 +7,9 @@
 // «pi» se escribe tal cual y vale π; cada línea calcula sola; «Calcular»
 // consolida; la cubicación se engancha a la OT y aparece en su ficha.
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
-import { Plus, Camera, Trash2, Copy, ArrowLeft, Save, Printer, Search, ChevronRight, X, Calculator } from 'lucide-react'
+import { Plus, Camera, FileSpreadsheet, Trash2, Copy, ArrowLeft, Save, Printer, Search, ChevronRight, X, Calculator } from 'lucide-react'
 import * as api from './api.js'
+import * as XLSX from 'xlsx'
 import { valorCasilla, totalLinea, totalBloque, totalesMarca, totalesCubicacion, lineaVacia, marcaVacia, fmt, MIN_CASILLAS, MIN_LINEAS } from './calc.js'
 import { useEsMovil } from '../ui.jsx'
 
@@ -48,7 +49,7 @@ export default function CubicacionesModule({ ots = [], email, otInicial = null, 
     <div style={{ padding: movil ? '14px 12px 40px' : '18px 22px 40px', color: T.t }}>
       <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
         <div><Lbl>SEREIN · Taller</Lbl><div style={{ fontFamily: T.disp, fontWeight: 800, fontSize: 22 }}>Cubicaciones</div></div>
-        <Btn tipo="p" onClick={() => nueva(null)}><Plus size={14} /> Nueva cubicación</Btn>
+        <div style={{ display: 'flex', gap: 8 }}>{lista.length > 0 && <Btn onClick={() => excelLista(vis)} title="Descarga en Excel las cubicaciones de la lista (respeta la búsqueda)"><FileSpreadsheet size={13} /> Excel</Btn>}<Btn tipo="p" onClick={() => nueva(null)}><Plus size={14} /> Nueva cubicación</Btn></div>
       </div>
       {error && <div style={{ marginTop: 12, background: T.rs, color: T.r, padding: '9px 12px', borderRadius: 8, fontSize: 12.5 }}>{error}</div>}
       <div style={{ position: 'relative', margin: '14px 0 12px', maxWidth: 420 }}><Search size={14} style={{ position: 'absolute', left: 10, top: 10, color: T.tf }} /><input value={q} onChange={e => setQ(e.target.value)} placeholder="Buscar por N°, cliente, GD u OT" style={{ ...inp, paddingLeft: 30 }} /></div>
@@ -118,6 +119,7 @@ function Editor({ id, ots, email, movil, onVolver }) {
   const ot = cab?.ot_numero ? ots.find(o => String(o.numero) === String(cab.ot_numero)) : null
   const otsFiltradas = buscarOT.trim() ? ots.filter(o => otTexto(o).toLowerCase().includes(buscarOT.trim().toLowerCase())).slice(0, 12) : []
   const imprimir = () => imprimirCubicacion(cab, marcas, tot, ot)
+  const excel = () => excelCubicacion(cab, marcas, tot, ot)
   if (!cab) return <div style={{ padding: 28, color: T.tf }}>{msg || 'Abriendo cubicación…'}</div>
 
   const cabecera = (
@@ -143,7 +145,7 @@ function Editor({ id, ots, email, movil, onVolver }) {
         <tbody>{marcas.map((m, i) => { const r = totalesMarca(m); const td = { padding: '6px 8px', borderBottom: '1px solid #EEF1F4', textAlign: 'right' }; return <tr key={i}><td style={{ ...td, textAlign: 'left' }}><b>{m.nombre || 'Marca ' + (i + 1)}</b></td><td style={td}>{(m.fotos || []).length}</td><td style={td}>{r.piezas}</td><td style={td}>{fmt(r.extPieza)}</td><td style={td}>{fmt(r.intPieza)}</td><td style={td}>{fmt(r.extTotal)}</td><td style={td}>{fmt(r.intTotal)}</td><td style={{ ...td, fontWeight: 700 }}>{fmt(r.total)}</td></tr> })}
           <tr style={{ background: T.os }}><td style={{ padding: '8px', fontWeight: 800 }}>TOTAL</td><td></td><td style={{ padding: 8, textAlign: 'right', fontWeight: 700 }}>{tot.piezas}</td><td></td><td></td><td style={{ padding: 8, textAlign: 'right', fontWeight: 700 }}>{fmt(tot.ext)}</td><td style={{ padding: 8, textAlign: 'right', fontWeight: 700 }}>{fmt(tot.int)}</td><td style={{ padding: 8, textAlign: 'right', fontWeight: 800, fontSize: 16, color: T.od }}>{fmt(tot.total)}</td></tr></tbody></table></div>
       <div style={{ display: 'flex', gap: 8, marginTop: 12, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-        <Btn onClick={imprimir}><Printer size={13} /> PDF de la cubicación</Btn>
+        <Btn onClick={excel}><FileSpreadsheet size={13} /> Excel</Btn><Btn onClick={imprimir}><Printer size={13} /> PDF de la cubicación</Btn>
         {cab.estado === 'cerrada' ? <Btn onClick={() => setC('estado', 'borrador')}>Reabrir</Btn> : <Btn tipo="p" onClick={async () => { setC('estado', 'cerrada'); await new Promise(r => setTimeout(r, 0)); guardar() }}><Save size={13} /> Guardar y cerrar</Btn>}
       </div>
     </Card>
@@ -155,7 +157,7 @@ function Editor({ id, ots, email, movil, onVolver }) {
       const m = marcas[sel], r = totalesMarca(m)
       return (
         <div style={{ padding: '12px 12px 90px', color: T.t }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}><button onClick={() => setSel(null)} style={{ border: 0, background: 'none', color: T.ts, fontSize: 13, display: 'inline-flex', gap: 4, alignItems: 'center', cursor: 'pointer' }}><ArrowLeft size={14} /> {cab.numero}</button><Btn tipo="p" onClick={() => guardar()} disabled={guardando}>{guardando ? 'Guardando…' : 'Guardar'}</Btn></div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}><button onClick={() => setSel(null)} style={{ border: 0, background: 'none', color: T.ts, fontSize: 13, display: 'inline-flex', gap: 4, alignItems: 'center', cursor: 'pointer' }}><ArrowLeft size={14} /> Marcas de {cab.numero} ({sel + 1}/{marcas.length})</button><Btn tipo="p" onClick={() => guardar()} disabled={guardando}>{guardando ? 'Guardando…' : 'Guardar'}</Btn></div>
           {msg && <Aviso msg={msg} />}
           <Lbl>Nombre de la marca</Lbl><input value={m.nombre} onChange={e => setM(sel, x => ({ ...x, nombre: e.target.value }))} style={{ ...inp, fontWeight: 700, marginBottom: 10 }} placeholder="Spool 153 · Viga V2 · Marca 23" />
           <Fotos m={m} urls={urls} onFoto={f => foto(sel, f)} onQuitar={p => quitarFoto(sel, p)} onAmpliar={setAmpliada} movil />
@@ -163,7 +165,8 @@ function Editor({ id, ots, email, movil, onVolver }) {
           <Bloque titulo="Medidas interiores" lineas={m.int} onChange={l => setM(sel, x => ({ ...x, int: l }))} movil />
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, alignItems: 'end', margin: '12px 0 10px' }}><div><Lbl>Cantidad de piezas</Lbl><input inputMode="decimal" value={m.cantidad} onChange={e => setM(sel, x => ({ ...x, cantidad: e.target.value }))} style={{ ...inp, fontWeight: 700, fontSize: 18 }} /></div><Btn tipo="p" style={{ justifyContent: 'center', padding: 11 }} onClick={() => { setCalc(c => c + 1); guardar() }}><Calculator size={14} /> Calcular</Btn></div>
           <Totales r={r} />
-          <div style={{ display: 'flex', gap: 8, marginTop: 14 }}><Btn tipo="s" onClick={() => duplicarMarca(sel)}><Copy size={12} /> Duplicar</Btn><Btn tipo="s rojo" style={{ color: T.r }} onClick={() => quitarMarca(sel)}><Trash2 size={12} /> Quitar marca</Btn></div>
+          <Btn tipo="g" style={{ width: '100%', justifyContent: 'center', padding: 12, marginTop: 14 }} onClick={agregarMarca}><Plus size={14} /> Agregar otra marca</Btn>
+          <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}><Btn tipo="s" onClick={() => duplicarMarca(sel)}><Copy size={12} /> Duplicar</Btn><Btn tipo="s" onClick={() => setSel(null)}>Ver todas las marcas</Btn><Btn tipo="s rojo" style={{ color: T.r }} onClick={() => quitarMarca(sel)}><Trash2 size={12} /> Quitar marca</Btn></div>
           {ampliada && <Ampliada url={ampliada} onCerrar={() => setAmpliada(null)} />}
         </div>
       )
@@ -175,9 +178,10 @@ function Editor({ id, ots, email, movil, onVolver }) {
         {cabecera}
         <Lbl>Marcas</Lbl>
         {marcas.map((m, i) => { const r = totalesMarca(m); return <div key={i} onClick={() => setSel(i)} style={{ background: '#fff', border: '1px solid ' + T.line, borderRadius: 10, padding: '10px 12px', marginBottom: 8, display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer' }}><div><b>{m.nombre || 'Marca ' + (i + 1)}</b><div style={{ fontSize: 11.5, color: T.ts }}>{r.piezas} piezas · {(m.fotos || []).length ? (m.fotos || []).length + ' fotos' : 'sin foto'} · ext {fmt(r.extTotal)} · int {fmt(r.intTotal)}</div></div><ChevronRight size={16} color={T.tf} /></div> })}
-        <Btn tipo="g" style={{ width: '100%', justifyContent: 'center', padding: 11 }} onClick={agregarMarca}><Plus size={14} /> Agregar marca</Btn>
+        {marcas.length === 0 && <div style={{ fontSize: 12.5, color: T.ts, margin: '4px 0 10px' }}>Todavía no hay marcas. Pulsa «Agregar marca»: le pones nombre, foto y medidas.</div>}
+        <div style={{ position: 'sticky', bottom: 8, zIndex: 5, margin: '6px 0 12px' }}><Btn tipo="g" style={{ width: '100%', justifyContent: 'center', padding: 13, fontSize: 15, boxShadow: '0 8px 24px -8px rgba(16,19,21,.45)' }} onClick={agregarMarca}><Plus size={16} /> Agregar marca</Btn></div>
         <div style={{ background: T.os, borderRadius: 8, padding: '10px 12px', marginTop: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}><div><Lbl style={{ marginBottom: 0 }}>Total cubicación</Lbl><div style={{ fontFamily: T.disp, fontWeight: 800, fontSize: 22, color: T.od }}>{fmt(tot.total)} m²</div><div style={{ fontSize: 11, color: T.ts }}>ext {fmt(tot.ext)} · int {fmt(tot.int)} · {tot.piezas} piezas</div></div><Btn tipo="p" onClick={() => guardar()} disabled={guardando}><Save size={13} /> Guardar</Btn></div>
-        <div style={{ display: 'flex', gap: 8, marginTop: 10 }}><Btn onClick={imprimir}><Printer size={13} /> PDF</Btn></div>
+        <div style={{ display: 'flex', gap: 8, marginTop: 10 }}><Btn onClick={imprimir}><Printer size={13} /> PDF</Btn><Btn onClick={excel}><FileSpreadsheet size={13} /> Excel</Btn></div>
       </div>
     )
   }
@@ -187,7 +191,7 @@ function Editor({ id, ots, email, movil, onVolver }) {
     <div style={{ padding: '18px 22px 40px', color: T.t }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, gap: 10, flexWrap: 'wrap' }}>
         <button onClick={onVolver} style={{ border: 0, background: 'none', color: T.ts, fontSize: 13, display: 'inline-flex', gap: 4, alignItems: 'center', cursor: 'pointer' }}><ArrowLeft size={14} /> Todas las cubicaciones</button>
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>{msg && <Aviso msg={msg} inline />}<Btn onClick={imprimir}><Printer size={13} /> PDF</Btn><Btn tipo="p" onClick={() => guardar()} disabled={guardando}><Save size={13} /> {guardando ? 'Guardando…' : 'Guardar'}</Btn></div>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>{msg && <Aviso msg={msg} inline />}<Btn onClick={excel}><FileSpreadsheet size={13} /> Excel</Btn><Btn onClick={imprimir}><Printer size={13} /> PDF</Btn><Btn tipo="p" onClick={() => guardar()} disabled={guardando}><Save size={13} /> {guardando ? 'Guardando…' : 'Guardar'}</Btn></div>
       </div>
       {cabecera}
       {marcas.map((m, i) => { const r = totalesMarca(m); return (
@@ -266,6 +270,26 @@ function Fotos({ m, urls, onFoto, onQuitar, onAmpliar, movil }) {
 const Ampliada = ({ url, onCerrar }) => <div onClick={onCerrar} style={{ position: 'fixed', inset: 0, background: 'rgba(16,19,21,.85)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}><img src={url} alt="" style={{ maxWidth: '96vw', maxHeight: '92vh', borderRadius: 8 }} /></div>
 
 // PDF: se abre la hoja lista para imprimir o guardar como PDF, con el mismo orden que el cuaderno.
+// Excel de UNA cubicación: hoja «Resumen» (una fila por marca) y hoja «Detalle» (una fila por línea de medidas).
+function excelCubicacion(cab, marcas, tot, ot) {
+  const num = x => (Number.isNaN(x) ? null : Math.round((x || 0) * 10000) / 10000)
+  const cabRows = [['Cubicación', cab.numero], ['Fecha', fmtFecha(cab.fecha)], ['Cliente', cab.cliente || ''], ['GD', cab.gd || ''], ['OT', ot ? otTexto(ot) : cab.ot_numero || ''], ['Cubicó', cab.cubico || ''], ['Estado', cab.estado || ''], []]
+  const resumen = marcas.map((m, i) => { const r = totalesMarca(m); return { Marca: m.nombre || 'Marca ' + (i + 1), Fotos: (m.fotos || []).length, Piezas: r.piezas, 'Ext por pieza (m²)': num(r.extPieza), 'Int por pieza (m²)': num(r.intPieza), 'Ext total (m²)': num(r.extTotal), 'Int total (m²)': num(r.intTotal), 'Total (m²)': num(r.total), Nota: m.nota || '' } })
+  resumen.push({ Marca: 'TOTAL', Fotos: null, Piezas: tot.piezas, 'Ext por pieza (m²)': null, 'Int por pieza (m²)': null, 'Ext total (m²)': num(tot.ext), 'Int total (m²)': num(tot.int), 'Total (m²)': num(tot.total), Nota: '' })
+  const detalle = []
+  marcas.forEach((m, i) => { for (const [bloque, lineas] of [['Exterior', m.ext], ['Interior', m.int]]) (lineas || []).forEach((l, j) => { const cas = (l.casillas || []).filter(c => String(c).trim()); if (!cas.length) return; const fila = { Marca: m.nombre || 'Marca ' + (i + 1), Bloque: bloque, Línea: j + 1 }; cas.forEach((c, k) => { fila['Medida ' + (k + 1)] = c }); fila['× veces'] = l.veces ?? 1; fila['m² línea'] = num(totalLinea(l)); fila['Fórmula'] = cas.join(' × ') + (String(l.veces) !== '1' && l.veces ? ' × ' + l.veces : ''); detalle.push(fila) }) })
+  const wb = XLSX.utils.book_new()
+  const ws = XLSX.utils.aoa_to_sheet(cabRows); XLSX.utils.sheet_add_json(ws, resumen, { origin: -1 }); ws['!cols'] = [{ wch: 26 }, { wch: 10 }, { wch: 10 }, { wch: 16 }, { wch: 16 }, { wch: 14 }, { wch: 14 }, { wch: 12 }, { wch: 30 }]
+  XLSX.utils.book_append_sheet(wb, ws, 'Resumen')
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(detalle.length ? detalle : [{ Marca: 'Sin medidas' }]), 'Detalle')
+  XLSX.writeFile(wb, 'Cubicacion_' + cab.numero + '_' + (cab.cliente || 'sin-cliente').replace(/[^\w-]+/g, '_') + '.xlsx')
+}
+// Excel de la LISTA de cubicaciones (una fila por cubicación).
+function excelLista(lista) {
+  const rows = lista.map(c => ({ 'N°': c.numero, Fecha: fmtFecha(c.fecha), Cliente: c.cliente || '', GD: c.gd || '', OT: c.ot_numero || '', Cubicó: c.cubico || '', Estado: c.estado || '', Piezas: Number(c.total_piezas) || 0, 'Ext (m²)': Number(c.total_ext) || 0, 'Int (m²)': Number(c.total_int) || 0, 'Total (m²)': Number(c.total_m2) || 0 }))
+  const wb = XLSX.utils.book_new(); const ws = XLSX.utils.json_to_sheet(rows.length ? rows : [{ 'N°': 'Sin cubicaciones' }]); ws['!cols'] = [{ wch: 10 }, { wch: 12 }, { wch: 24 }, { wch: 14 }, { wch: 8 }, { wch: 14 }, { wch: 10 }, { wch: 8 }, { wch: 10 }, { wch: 10 }, { wch: 10 }]
+  XLSX.utils.book_append_sheet(wb, ws, 'Cubicaciones'); XLSX.writeFile(wb, 'Cubicaciones_' + hoyISO() + '.xlsx')
+}
 function imprimirCubicacion(cab, marcas, tot, ot) {
   const esc = s => String(s ?? '').replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))
   const bloque = (tit, lineas) => { const ls = (lineas || []).filter(l => (l.casillas || []).some(c => String(c).trim())); if (!ls.length) return ''; return `<div class="bt">${tit}</div>` + ls.map(l => `<div class="ln"><span>${esc(l.casillas.filter(c => String(c).trim()).join(' × '))}${String(l.veces) !== '1' && l.veces ? ' <i>×' + esc(l.veces) + '</i>' : ''}</span><b>${fmt(totalLinea(l))}</b></div>`).join('') }
