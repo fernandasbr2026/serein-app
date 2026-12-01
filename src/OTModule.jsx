@@ -1527,6 +1527,7 @@ function DespachoOT({ ot, onUpdate, onAgregarArray, onUpdateMarcasEsperadas }) {
               <input type="file" accept="image/*" multiple style={{ display: 'none' }} onChange={e => { const fls = [...e.target.files]; if (!fls.length) return; const acc = []; let c = 0; fls.forEach(fl => imgToData(fl, d => { acc.push(d); c++; if (c === fls.length) setP(i, 'fotos', [...(p.fotos || []), ...acc]) })) }} />
             </label>
           </div>
+          <EmbalajeDespacho emb={p.embalaje} onChange={v => setP(i, 'embalaje', v)} />
         </div>
       ))}
     </div>
@@ -4203,6 +4204,64 @@ export default function OTModule({ areasPermitidas = ['Santa Rosa', 'Istria'], o
       <div style={{ fontSize: 12, color: '#9AA3AD', textAlign: 'center', marginTop: 8 }}>
         Los cambios se guardan automáticamente en la nube (Supabase) y quedan sincronizados en todos los dispositivos.
       </div>
+    </div>
+  )
+}
+
+// Embalaje de un despacho: bultos con medidas (m), cantidad y fotos, para
+// que administración vea cómo se embaló y cobre el embalaje. Se guarda en
+// despacho.embalaje = { bultos: [{ tipo, largo, ancho, alto, cantidad, fotos }], obs }.
+const bultoVacio = () => ({ id: 'bu' + Date.now() + Math.random().toString(36).slice(2, 6), tipo: '', largo: '', ancho: '', alto: '', cantidad: '1', fotos: [] })
+const numEmb = v => parseFloat(String(v ?? '').replace(',', '.')) || 0
+const m3Bulto = b => numEmb(b.largo) * numEmb(b.ancho) * numEmb(b.alto) * (numEmb(b.cantidad) || 1)
+export function EmbalajeDespacho({ emb, onChange }) {
+  const inp2 = { border: '1px solid #DFE4EA', borderRadius: 4, padding: '6px 8px', fontSize: 12.5, boxSizing: 'border-box' }
+  const bultos = (emb && emb.bultos) || []
+  const [abierto, setAbierto] = useState(bultos.length > 0)
+  const set = (cambios) => onChange({ ...(emb || {}), bultos, ...cambios })
+  const setB = (k, campo, v) => set({ bultos: bultos.map((b, j) => (j === k ? { ...b, [campo]: v } : b)) })
+  const totalM3 = bultos.reduce((a, b) => a + m3Bulto(b), 0), totalBultos = bultos.reduce((a, b) => a + (numEmb(b.cantidad) || 1), 0)
+  const fotosTotal = bultos.reduce((a, b) => a + (b.fotos || []).length, 0)
+  const lbl = { fontSize: 10, color: '#9AA3AD' }
+  return (
+    <div style={{ marginTop: 10, border: '1px dashed #D9C7B3', borderRadius: 6, background: '#FFFBF6' }}>
+      <button onClick={() => setAbierto(a => !a)} style={{ width: '100%', border: 'none', background: 'none', textAlign: 'left', padding: '7px 10px', cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+        <span style={{ fontSize: 11.5, fontWeight: 700, color: '#A05A1C', letterSpacing: '.04em' }}>📦 EMBALAJE {bultos.length ? ('· ' + totalBultos + ' bulto(s) · ' + totalM3.toFixed(3) + ' m³ · ' + fotosTotal + ' foto(s)') : '· sin registrar'}</span>
+        <span style={{ fontSize: 11, color: '#A05A1C' }}>{abierto ? 'ocultar' : (bultos.length ? 'ver' : '+ registrar embalaje')}</span>
+      </button>
+      {abierto && (
+        <div style={{ padding: '0 10px 10px' }}>
+          {bultos.length === 0 && <div style={{ fontSize: 11.5, color: '#9AA3AD', marginBottom: 6 }}>Registra cada bulto (pallet, caja, atado): medidas en metros, cuántos iguales hay y una foto de cómo quedó embalado.</div>}
+          {bultos.map((b, k) => (
+            <div key={b.id || k} style={{ background: '#fff', border: '1px solid #EADFD2', borderRadius: 6, padding: '8px 10px', marginBottom: 8 }}>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+                <span style={{ fontSize: 11, fontWeight: 700, color: '#A05A1C', paddingBottom: 7 }}>#{k + 1}</span>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 2, flex: '1 1 120px' }}><label style={lbl}>Tipo de bulto</label><input value={b.tipo || ''} onChange={e => setB(k, 'tipo', e.target.value)} placeholder="pallet · caja · atado · suelto" style={inp2} /></div>
+                {[['largo', 'Largo (m)'], ['ancho', 'Ancho (m)'], ['alto', 'Alto (m)']].map(([c, t]) => <div key={c} style={{ display: 'flex', flexDirection: 'column', gap: 2 }}><label style={lbl}>{t}</label><input inputMode="decimal" value={b[c] || ''} onChange={e => setB(k, c, e.target.value)} placeholder="0,00" style={{ ...inp2, width: 70 }} /></div>)}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}><label style={lbl}>Cantidad</label><input inputMode="numeric" value={b.cantidad ?? ''} onChange={e => setB(k, 'cantidad', e.target.value)} style={{ ...inp2, width: 56 }} /></div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}><label style={lbl}>Volumen</label><span style={{ fontSize: 12.5, fontWeight: 700, padding: '6px 0', color: '#A05A1C' }}>{m3Bulto(b) ? m3Bulto(b).toFixed(3) + ' m³' : '—'}</span></div>
+                <button onClick={() => set({ bultos: bultos.filter((_, j) => j !== k) })} title="Quitar bulto" style={{ ...btnMini, marginBottom: 2 }}><Trash2 size={13} /></button>
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginTop: 8 }}>
+                {(b.fotos || []).map((f, z) => (
+                  <div key={z} style={{ position: 'relative' }}>
+                    <img src={f} onClick={() => window.open(f, '_blank')} style={{ width: 64, height: 64, objectFit: 'cover', borderRadius: 4, border: '1px solid #DFE4EA', cursor: 'zoom-in' }} />
+                    <button onClick={() => setB(k, 'fotos', (b.fotos || []).filter((_, y) => y !== z))} style={{ position: 'absolute', top: -6, right: -6, background: '#C5453D', color: '#fff', border: 'none', borderRadius: '50%', width: 18, height: 18, fontSize: 11, cursor: 'pointer', lineHeight: 1 }}>×</button>
+                  </div>
+                ))}
+                <label title="Foto del embalaje" style={{ cursor: 'pointer', width: 64, height: 64, border: '1px dashed #C9C4B8', borderRadius: 4, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', fontSize: 10, color: '#B0A89A', gap: 2 }}><Camera size={16} /> foto
+                  <input type="file" accept="image/*" multiple style={{ display: 'none' }} onChange={e => { const fls = [...e.target.files]; if (!fls.length) return; const acc = []; let c = 0; fls.forEach(fl => imgToData(fl, d => { acc.push(d); c++; if (c === fls.length) setB(k, 'fotos', [...(b.fotos || []), ...acc]) })) }} />
+                </label>
+              </div>
+            </div>
+          ))}
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <button onClick={() => set({ bultos: [...bultos, bultoVacio()] })} style={{ background: '#A05A1C', color: '#fff', border: 'none', padding: '6px 12px', cursor: 'pointer', fontSize: 12, display: 'flex', alignItems: 'center', gap: 4, borderRadius: 4 }}><Plus size={14} /> Agregar bulto</button>
+            <input value={(emb && emb.obs) || ''} onChange={e => set({ obs: e.target.value })} placeholder="Observación del embalaje (film, zunchos, esquineros…)" style={{ ...inp2, flex: '1 1 220px' }} />
+            {bultos.length > 0 && <span style={{ fontSize: 12, fontWeight: 700, color: '#A05A1C' }}>Total {totalBultos} bulto(s) · {totalM3.toFixed(3)} m³</span>}
+          </div>
+        </div>
+      )}
     </div>
   )
 }
