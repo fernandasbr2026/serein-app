@@ -27,7 +27,7 @@ export const SECCIONES = [
   { nombre: 'Proyectos', mods: [['GESTION_PROYECTOS', 'Proyectos', 'RESUMEN_FINANCIERO_PROYECTOS']] },
   { nombre: 'Finanzas', mods: [['CALENDARIO_PAGOS', 'Calendario de pagos'], ['FINANZAS', 'Finanzas'], ['ORDENES_COMPRA', 'Órdenes de Compra'], ['PAGOS', 'Proveedores y Pagos'], ['LIBRO_COMPRAS', 'Libro de Compras'], ['LIBRO_VENTAS', 'Libro de Ventas'], ['REVISION_CONTABLE', 'Revisión contable'], ['CARTOLAS_BANCARIAS', 'Cartolas Bancarias']] },
   { nombre: 'Comercial', mods: [['TRAZABILIDAD', 'Trazabilidad y Alertas'], ['CORREOS', 'Correos: OC y cotizaciones'], ['COTIZADOR', 'Cotizaciones'], ['CLIENTES', 'Resumen ventas por cliente'], ['CREDITO', 'Crédito de clientes'], ['CONTACTOS', 'Clientes y Proveedores'], ['COMPRAS_OP', 'Compras Operativas']] },
-  { nombre: 'Operaciones', mods: [['PRODUCCION', 'Producción'], ['GESTION_OT', 'Órdenes de Trabajo', 'GESTION_OT'], ['ASISTENCIA', 'Asistencia', 'ASISTENCIA'], ['INVENTARIO', 'Inventario']] },
+  { nombre: 'Operaciones', mods: [['PRODUCCION', 'Producción'], ['GESTION_OT', 'Órdenes de Trabajo', 'GESTION_OT'], ['CUBICACIONES', 'Cubicaciones'], ['ASISTENCIA', 'Asistencia', 'ASISTENCIA'], ['INVENTARIO', 'Inventario']] },
   { nombre: 'Sistema', mods: [['AVANCE', 'Avance de obra'], ['PARAMETROS', 'Parámetros'], ['USUARIOS', 'Usuarios y permisos']] },
 ]
 const TODOS_LOS_MODULOS = SECCIONES.flatMap(s => s.mods.map(m => m[0]))

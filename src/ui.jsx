@@ -1,6 +1,6 @@
 import LogoSerein from './LogoSerein.jsx'
 import InstalarApp from './InstalarApp.jsx'
-import { Mail, ShieldCheck, LayoutGrid, Sparkles, Building2, Factory, Wrench, Wallet, ShoppingCart, FileText, Receipt, ShieldAlert, Landmark, Users, ClipboardList, Package, Settings, User, Search, Bell, Menu, ChevronsLeft, LogOut, Circle, ChevronDown, Network, Handshake, Archive, ArrowUp, ArrowDown, CheckCircle2, UploadCloud, AlertTriangle, RotateCw, Banknote, CalendarClock, ClipboardCheck, KeyRound } from 'lucide-react'
+import { Mail, ShieldCheck, LayoutGrid, Sparkles, Building2, Factory, Wrench, Wallet, ShoppingCart, FileText, Receipt, ShieldAlert, Landmark, Users, ClipboardList, Package, Settings, User, Search, Bell, Menu, ChevronsLeft, LogOut, Circle, ChevronDown, Network, Handshake, Archive, ArrowUp, ArrowDown, CheckCircle2, UploadCloud, AlertTriangle, RotateCw, Banknote, CalendarClock, ClipboardCheck, KeyRound, Ruler } from 'lucide-react'
 import { useState, useEffect } from 'react'
 import { SEREIN, PILL_VARIANT } from './theme-serein.js'
 import { suscribirEstadoGuardado, pushState } from './sync.js'
@@ -96,7 +96,7 @@ const ICON = {
   CLIENTES: Users, CONTACTOS: User, FINANZAS: Landmark, CALENDARIO_PAGOS: CalendarClock, PAGOS: Wallet,
   ORDENES_COMPRA: ShoppingCart, LIBRO_COMPRAS: FileText, LIBRO_VENTAS: Receipt,
   CARTOLAS_BANCARIAS: Banknote, CREDITO: ShieldCheck, CORREOS: Mail, REVISION_CONTABLE: ClipboardCheck,
-  TRAZABILIDAD: ShieldAlert, PARAMETROS: Settings, INVENTARIO: Archive, USUARIOS: KeyRound
+  TRAZABILIDAD: ShieldAlert, PARAMETROS: Settings, INVENTARIO: Archive, USUARIOS: KeyRound, CUBICACIONES: Ruler
 }
 const iconoTab = c => ICON[c] || Circle
 
@@ -108,7 +108,7 @@ const SECCIONES_SEREIN = [
   { nombre: 'Proyectos', codes: ['GESTION_PROYECTOS'] },
   { nombre: 'Finanzas', codes: ['CALENDARIO_PAGOS', 'FINANZAS', 'ORDENES_COMPRA', 'PAGOS', 'LIBRO_COMPRAS', 'LIBRO_VENTAS', 'REVISION_CONTABLE', 'CARTOLAS_BANCARIAS'] },
   { nombre: 'Comercial', codes: ['TRAZABILIDAD', 'CORREOS', 'COTIZADOR', 'CLIENTES', 'CREDITO', 'CONTACTOS', 'COMPRAS_OP'] },
-  { nombre: 'Operaciones', codes: ['PRODUCCION', 'GESTION_OT', 'ASISTENCIA', 'INVENTARIO'] },
+  { nombre: 'Operaciones', codes: ['PRODUCCION', 'GESTION_OT', 'CUBICACIONES', 'ASISTENCIA', 'INVENTARIO'] },
   { nombre: 'Sistema', codes: ['PARAMETROS', 'USUARIOS'] }
 ]
 // Vista previa de las pestañas internas de cada modulo (son estado interno
