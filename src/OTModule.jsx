@@ -2932,7 +2932,7 @@ const promArr = arr => { const v = (arr || []).map(x => parseFloat(String(x).rep
 // Acumulado real = suma de los minimos de cada capa por un lado y suma de
 // los maximos por el otro (no la suma del maximo previo con el minimo
 // actual, que angostaba el rango a medida que se agregaban capas).
-const acumRango = (capas, idx) => { var accMin = 0, accMax = 0; for (var i = 0; i <= idx; i++) { var r = parseRango(capas[i].solicitado); accMin += r[0]; accMax += r[1] } return [accMin, accMax] }
+const acumRango = (capas, idx) => { var accMin = 0, accMax = 0; for (var i = 0; i <= idx; i++) { var r = parseRango(capas[i].solicitado); accMin += r[0]; accMax += r[1] } return [Math.round(accMin * 100) / 100, Math.round(accMax * 100) / 100] }
 const autoFila = (vals, lo, hi) => { const n = vals.length; const idxE = []; const entered = []; vals.forEach((v, i) => { if (v === '' || v == null) idxE.push(i); else { const nn = parseFloat(String(v).replace(',', '.')); if (!isNaN(nn)) entered.push(nn) } }); if (idxE.length === 0) return vals.slice(); const desired = lo + Math.random() * ((hi - lo) + 0.6); const sumE = entered.reduce((a, b) => a + b, 0); const meanEmpty = (desired * n - sumE) / idxE.length; const res = vals.slice(); idxE.forEach(i => { let val = meanEmpty + (Math.random() * 1.6 - 0.7); val = Math.max(lo - 1, Math.min(hi + 1.8, val)); res[i] = (Math.round(val * 100) / 100).toFixed(2) }); return res }
 const FOTO_W = 800, FOTO_H = 600
 // Antes esta función solo comprimía la foto y devolvía un data-URL base64
