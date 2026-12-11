@@ -3,6 +3,7 @@ import * as XLSX from 'xlsx'
 import { supabase } from './supabase.js'
 import { SEREIN } from './theme-serein.js'
 import { detectarBanco, parseCartolaGenerica } from './conciliacion.js'
+import { leerCartolaExcel, leerCartolaPDF, quitarRepetidos } from './cartolas.js'
 const ConciliacionBancaria = lazy(() => import('./ConciliacionBancaria.jsx'))
 const BANCOS = ['Banco de Chile', 'Santander', 'BCI', 'BancoEstado', 'Scotiabank', 'Itaú', 'Security', 'Otro']
 
@@ -232,6 +233,8 @@ export default function CartolasBancariasModule({ esGerencia = true, pp = null, 
           filas = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false, blankrows: false })
         }
         if (!filas.length) { window.alert('El archivo esta vacio.'); return }
+        const lect = leerCartolaExcel(filas, file.name || '')
+        if (lect.movimientos.length) { abrirLectura(lect, file.name || '', 'excel'); return }
         const hdr = (filas[0] || []).map(h => norm(h).trim())
         const col = (...nn) => { for (const nm of nn) { const i = hdr.findIndex(h => h.includes(nm)); if (i >= 0) return i } return -1 }
         const ci = { fecha: col('fecha'), glosa: col('detalle', 'glosa', 'descripcion', 'movimiento', 'concepto'), cargo: col('cargo', 'debito', 'giro', 'egreso'), abono: col('abono', 'deposito', 'credito', 'ingreso'), monto: col('monto', 'importe') }
@@ -262,14 +265,17 @@ export default function CartolasBancariasModule({ esGerencia = true, pp = null, 
       const pdfjs = await import('pdfjs-dist/build/pdf.min.mjs')
       pdfjs.GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url).toString()
       const doc = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise
-      const lineas = []
+      const lineas = [], paginas = []
       for (let i = 1; i <= doc.numPages; i++) {
         const page = await doc.getPage(i); const tc = await page.getTextContent()
+        paginas.push(tc.items.filter(it => it.str && it.str.trim()).map(it => ({ x: it.transform[4], y: it.transform[5], w: it.width, str: it.str })))
         // agrupa los trozos por renglón (misma altura) y los ordena de izquierda a derecha
         const filas = new Map()
         for (const it of tc.items) { if (!it.str || !it.str.trim()) continue; const y = Math.round(it.transform[5] / 2) * 2; if (!filas.has(y)) filas.set(y, []); filas.get(y).push({ x: it.transform[4], t: it.str }) }
         for (const y of [...filas.keys()].sort((a, b) => b - a)) lineas.push(filas.get(y).sort((a, b) => a.x - b.x).map(z => z.t).join(' ').replace(/\s+/g, ' ').trim())
       }
+      const lect = leerCartolaPDF(paginas, file.name || '')
+      if (lect.conColumnas && lect.movimientos.length) { abrirLectura(lect, file.name || '', 'pdf'); return }
       const texto = lineas.join('\n')
       const banco = detectarBanco(texto) || detectarBanco(file.name || '') || 'Otro'
       const anio = (texto.match(/\b(20\d{2})\b/) || [])[1]
@@ -281,10 +287,15 @@ export default function CartolasBancariasModule({ esGerencia = true, pp = null, 
   // -------- Importar texto pegado de cartola (Banco de Chile con su lector; otros bancos con el genérico) --------
   const [textoImport, setTextoImport] = useState('')
   const [anioImport, setAnioImport] = useState(String(new Date().getFullYear()))
-  const previewImport = useMemo(() => { if (!textoImport.trim()) return null; const r = bancoImport === 'Banco de Chile' ? parseCartolaTexto(textoImport, anioImport) : parseCartolaGenerica(textoImport, anioImport); return (r.movimientos.length === 0 && bancoImport === 'Banco de Chile') ? parseCartolaGenerica(textoImport, anioImport) : r }, [textoImport, anioImport, bancoImport])
+  // Lectura de un archivo (Excel o PDF) ya convertida a movimientos: pasa por la misma previa que el texto pegado.
+  const [lecturaImport, setLecturaImport] = useState(null)
+  const [origenImport, setOrigenImport] = useState('')
+  const abrirLectura = (lect, nombre, origen) => { setLecturaImport(lect); setOrigenImport(origen); setArchivoImport(nombre); setTextoImport(''); if (lect.banco) setBancoImport(lect.banco); const a = (lect.hasta || lect.desde || '').slice(0, 4); if (a) setAnioImport(a); setMostrarImportar(true) }
+  const cerrarLectura = () => { setLecturaImport(null); setOrigenImport(''); setArchivoImport('') }
+  const previewImport = useMemo(() => { if (lecturaImport) return lecturaImport; if (!textoImport.trim()) return null; const r = bancoImport === 'Banco de Chile' ? parseCartolaTexto(textoImport, anioImport) : parseCartolaGenerica(textoImport, anioImport); return (r.movimientos.length === 0 && bancoImport === 'Banco de Chile') ? parseCartolaGenerica(textoImport, anioImport) : r }, [textoImport, anioImport, bancoImport])
   const cambiarTipoPreview = i => setTiposCambiados(t => ({ ...t, [i]: !t[i] }))
   const [tiposCambiados, setTiposCambiados] = useState({})
-  useEffect(() => { setTiposCambiados({}) }, [textoImport, bancoImport])
+  useEffect(() => { setTiposCambiados({}) }, [textoImport, bancoImport, lecturaImport])
   const cuadreImport = useMemo(() => {
     if (!previewImport || previewImport.saldoInicial == null || previewImport.saldoFinal == null) return null
     const cargos = previewImport.movimientos.filter(m => m.tipo === 'Cargo').reduce((a, m) => a + m.monto, 0)
@@ -299,7 +310,7 @@ export default function CartolasBancariasModule({ esGerencia = true, pp = null, 
       if (error) throw error
       setRows(rs => [...(data || []), ...rs])
       window.alert('Se guardaron ' + (data || []).length + ' movimientos.')
-      setTextoImport(''); setMostrarImportar(false)
+      setTextoImport(''); cerrarLectura(); setMostrarImportar(false)
     } catch (e) { window.alert('No se pudo guardar: ' + (e.message || e)) }
   }
   const confirmarImportTexto = () => {
@@ -312,9 +323,13 @@ export default function CartolasBancariasModule({ esGerencia = true, pp = null, 
       banco: bancoImport || 'Banco de Chile', cuenta: null, cartola_numero: cartolaNumero, fecha: m.fecha, glosa: m.glosa,
       descripcion: clean(m.glosa), sucursal: m.sucursal || null, tipo_movimiento: m.tipo, monto: m.monto,
       categoria: reglaCategoria(m.glosa, m.tipo) || null, clasificacion: CLASIF[reglaCategoria(m.glosa, m.tipo)] || null,
-      revisar: !reglaCategoria(m.glosa, m.tipo), nota: null, origen: archivoImport ? 'pdf' : 'texto_pegado', archivo_origen: archivoImport || null, oculto: false,
+      revisar: !reglaCategoria(m.glosa, m.tipo), nota: null, origen: origenImport || (archivoImport ? 'pdf' : 'texto_pegado'), archivo_origen: archivoImport || null, oculto: false,
     } })
-    guardarLote(nuevas)
+    // Si se vuelve a subir la misma cartola (o una que se traslapa), los movimientos ya guardados se omiten.
+    const { nuevos, repetidos } = quitarRepetidos(nuevas, rows)
+    if (!nuevos.length) { window.alert('Los ' + repetidos.length + ' movimientos ya estaban guardados. No se agregó nada.'); return }
+    if (repetidos.length && !window.confirm(repetidos.length + ' de estos movimientos ya estaban guardados y se omiten. ¿Guardar los ' + nuevos.length + ' nuevos?')) return
+    guardarLote(nuevos)
   }
 
   const mesLabel = ym => { const [y, m] = ym.split('-'); return MESES[(+m) - 1] + ' ' + y }
@@ -330,7 +345,7 @@ export default function CartolasBancariasModule({ esGerencia = true, pp = null, 
           <input ref={fileRef} type="file" accept=".xlsx,.xlsm,.xls,.csv,.pdf" style={{ display: 'none' }} onChange={e => { const f = e.target.files[0]; if (f) { if (/\.pdf$/i.test(f.name || '')) importarPDF(f); else importarExcel(f) } e.target.value = '' }} />
           <button onClick={() => setMostrarAgregar(v => !v)} style={{ background: '#fff', color: C.navy, border: '1px solid ' + C.navy, padding: '9px 16px', borderRadius: 6, cursor: 'pointer', fontWeight: 600, fontSize: 13 }}>{mostrarAgregar ? 'Cancelar' : '+ Agregar movimiento'}</button>
           <button onClick={() => fileRef.current && fileRef.current.click()} style={{ background: '#fff', color: C.navy, border: '1px solid ' + C.navy, padding: '9px 16px', borderRadius: 6, cursor: 'pointer', fontWeight: 600, fontSize: 13 }}>Importar Excel / PDF</button>
-          <button onClick={() => setMostrarImportar(v => !v)} style={{ background: C.orange, color: '#fff', border: 'none', padding: '9px 16px', borderRadius: 6, cursor: 'pointer', fontWeight: 600, fontSize: 13 }}>{mostrarImportar ? 'Cerrar la previa' : 'Pegar cartola (texto)'}</button>
+          <button onClick={() => setMostrarImportar(v => { if (v) cerrarLectura(); return !v })} style={{ background: C.orange, color: '#fff', border: 'none', padding: '9px 16px', borderRadius: 6, cursor: 'pointer', fontWeight: 600, fontSize: 13 }}>{mostrarImportar ? 'Cerrar la previa' : 'Pegar cartola (texto)'}</button>
         </div>
       </div>
 
@@ -353,13 +368,13 @@ export default function CartolasBancariasModule({ esGerencia = true, pp = null, 
       {pestana === 'mov' && mostrarImportar && (
         <div style={{ border: '1px solid ' + C.border, borderRadius: 8, padding: 14, marginBottom: 14, background: C.gray }}>
           <div style={{ fontSize: 12.5, color: C.mut, marginBottom: 8 }}>
-            {archivoImport ? <>Texto leído de <b>{archivoImport}</b>. Revisa la previa: si una fila salió como Cargo y era Abono (o al revés), haz clic en su tipo para cambiarlo.</> : <>Sube la cartola en <b>PDF o Excel</b> con el botón «Importar Excel / PDF», o pega aquí el texto de la cartola (con SALDO INICIAL y SALDO FINAL si los tienes, así se valida el cuadre). El banco se detecta solo; si no, elígelo.</>}
+            {lecturaImport ? <>Cartola <b>{archivoImport}</b> leída{lecturaImport.banco ? <> como <b>{lecturaImport.banco}</b></> : null}{lecturaImport.desde ? <> · del {fmtF(lecturaImport.desde)} al {fmtF(lecturaImport.hasta)}</> : null}. Si el banco no es ese, cámbialo abajo. Si una fila salió como Cargo y era Abono (o al revés), haz clic en su tipo. <button onClick={cerrarLectura} style={{ marginLeft: 6, fontSize: 11, cursor: 'pointer', background: 'none', border: 'none', color: C.navy, textDecoration: 'underline' }}>Pegar texto en vez del archivo</button></> : archivoImport ? <>Texto leído de <b>{archivoImport}</b>. Revisa la previa: si una fila salió como Cargo y era Abono (o al revés), haz clic en su tipo para cambiarlo.</> : <>Sube la cartola en <b>PDF o Excel</b> con el botón «Importar Excel / PDF», o pega aquí el texto de la cartola (con SALDO INICIAL y SALDO FINAL si los tienes, así se valida el cuadre). El banco se detecta solo; si no, elígelo.</>}
           </div>
           <div style={{ display: 'flex', gap: 8, marginBottom: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             <label style={{ fontSize: 11, color: C.mut }}>Banco<select value={bancoImport} onChange={e => setBancoImport(e.target.value)} style={{ ...ip, marginLeft: 6 }}>{BANCOS.map(b => <option key={b} value={b}>{b}</option>)}</select></label>
             <label style={{ fontSize: 11, color: C.mut }}>Año de las fechas<input value={anioImport} onChange={e => setAnioImport(e.target.value.replace(/\D/g, '').slice(0, 4))} style={{ ...ip, width: 70, marginLeft: 6 }} /></label>
           </div>
-          <textarea value={textoImport} onChange={e => setTextoImport(e.target.value)} rows={10} placeholder="30/06 SALDO INICIAL 10.404.605&#10;01/07 TRASPASO A:Serein Scotiabank INTERNET 4.185.000&#10;..." style={{ width: '100%', boxSizing: 'border-box', fontFamily: 'monospace', fontSize: 11.5, padding: 10, border: '1px solid ' + C.border, borderRadius: 6 }} />
+          {!lecturaImport && <textarea value={textoImport} onChange={e => setTextoImport(e.target.value)} rows={10} placeholder="30/06 SALDO INICIAL 10.404.605&#10;01/07 TRASPASO A:Serein Scotiabank INTERNET 4.185.000&#10;..." style={{ width: '100%', boxSizing: 'border-box', fontFamily: 'monospace', fontSize: 11.5, padding: 10, border: '1px solid ' + C.border, borderRadius: 6 }} />}
           {previewImport ? (
             <div style={{ marginTop: 10 }}>
               <div style={{ fontSize: 12.5, marginBottom: 6 }}>{previewImport.movimientos.length} movimientos reconocidos.</div>
@@ -368,7 +383,7 @@ export default function CartolasBancariasModule({ esGerencia = true, pp = null, 
                   {cuadreImport.ok ? '✓ Cuadra: ' : '✗ No cuadra: '} saldo calculado {clp(cuadreImport.calc)} {cuadreImport.ok ? '' : 'vs. saldo final de la cartola ' + clp(cuadreImport.esperado)}
                 </div>
               ) : (
-                <div style={{ color: C.mut, fontSize: 11.5, marginBottom: 10 }}>Pega tambien las lineas "SALDO INICIAL" y "SALDO FINAL" para validar el cuadre automaticamente.</div>
+                <div style={{ color: C.mut, fontSize: 11.5, marginBottom: 10 }}>{lecturaImport ? 'Esta cartola no trae saldo inicial y final: no se puede validar el cuadre automáticamente.' : 'Pega tambien las lineas "SALDO INICIAL" y "SALDO FINAL" para validar el cuadre automaticamente.'}</div>
               )}
               <div style={{ maxHeight: 220, overflowY: 'auto', border: '1px solid ' + C.border, borderRadius: 6 }}>
                 <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11.5 }}>
