@@ -989,7 +989,7 @@ export default function Dashboard({ perfil, email, onLogout }) {
         ) : esModuloTraza && puedeVer('TRAZABILIDAD') ? (
           <Suspense fallback={<CargandoModulo />}><TrazabilidadModule cotizaciones={cotizaciones} ots={ots} setOts={setOts} ordenesCompra={pp.ocs || []} /></Suspense>
         ) : esModuloCartolas && puedeVer('CARTOLAS_BANCARIAS') ? (
-          <Suspense fallback={<CargandoModulo />}><CartolasBancariasModule esGerencia={esGerencia} /></Suspense>
+          <Suspense fallback={<CargandoModulo />}><CartolasBancariasModule esGerencia={esGerencia} pp={pp} proyectos={proyectos} setProyectos={setProyectos} usuarioEmail={email} /></Suspense>
         ) : areaSel === 'CUBICACIONES' && (puedeVer('CUBICACIONES') || tabs.includes('CUBICACIONES')) ? (
           <Suspense fallback={<CargandoModulo />}><CubicacionesModule key={cubicar ? cubicar.t : 'c'} ots={ots} email={email} otInicial={cubicar && !cubicar.id ? cubicar.ot : null} abrirId={cubicar ? cubicar.id : null} /></Suspense>
         ) : (areaSel === 'INVENTARIO') ? (
