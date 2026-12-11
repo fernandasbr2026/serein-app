@@ -164,6 +164,80 @@ async function registrarUsoIA(funcion: string, modelo: string | null, uso: any, 
   } catch (_e) { /* sin registro */ }
 }
 
+
+// ============================================================
+// Avisos automáticos al cliente (2026-12-10)
+// ============================================================
+// Al cerrar un protocolo, además de subirlo, se puede (a) compartir la
+// carpeta de Drive como LECTOR con los correos del cliente y (b) mandarle
+// un correo con el PDF adjunto: de bienvenida la primera vez (presenta la
+// carpeta) y de aviso en cada protocolo siguiente. El ERP decide si es la
+// primera vez y pasa los correos; aquí no se guarda estado. Si el correo
+// o la compartición fallan, el PDF igual quedó en Drive: se devuelve
+// error_aviso y la app lo muestra sin deshacer nada.
+// Secretos usados: RESEND_API_KEY, ALERTAS_EMAIL_FROM (remitente) y
+// ALERTAS_EMAIL_TO (copia interna, opcional).
+const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c] as string));
+const correoValido = (c: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c);
+
+// Comparte la carpeta como lector con cada correo (sin el aviso de Google:
+// el nuestro ya lleva el enlace). Devuelve cuáles quedaron nuevos; si uno
+// ya estaba compartido no se repite. Un correo que no sea cuenta de Google
+// igual recibe el enlace y Google le pide iniciar sesión al abrirlo.
+async function compartirCarpeta(token: string, folderId: string, correos: string[]): Promise<{ nuevos: string[]; errores: string[] }> {
+  const nuevos: string[] = [], errores: string[] = [];
+  const lista = await fetch(`https://www.googleapis.com/drive/v3/files/${folderId}/permissions?supportsAllDrives=true&fields=permissions(emailAddress,role)`, { headers: { Authorization: `Bearer ${token}` } });
+  const ya = new Set<string>();
+  if (lista.ok) for (const pm of ((await lista.json()).permissions || [])) if (pm.emailAddress) ya.add(String(pm.emailAddress).toLowerCase());
+  for (const correo of correos) {
+    if (ya.has(correo.toLowerCase())) continue;
+    const r = await fetch(`https://www.googleapis.com/drive/v3/files/${folderId}/permissions?supportsAllDrives=true&sendNotificationEmail=false`, {
+      method: "POST", headers: { Authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ role: "reader", type: "user", emailAddress: correo }),
+    });
+    if (r.ok) nuevos.push(correo); else errores.push(correo + ": " + (await r.text()).slice(0, 160));
+  }
+  return { nuevos, errores };
+}
+
+type Aviso = { correos: string[]; bienvenida: boolean; ot?: string; protocolo?: string; tipo?: string; oc?: string; encargado?: string };
+
+function htmlAviso(a: Aviso, carpetaLink: string | null, archivo: string, cliente: string, nv: string): string {
+  const saludo = a.encargado ? "Estimado/a " + esc(a.encargado) : "Estimado cliente";
+  const ref = [a.ot ? "OT " + esc(a.ot) : "", nv ? "NV " + esc(nv) : "", a.oc ? "OC " + esc(a.oc) : ""].filter(Boolean).join(" · ");
+  const boton = carpetaLink ? `<p style="margin:22px 0"><a href="${carpetaLink}" style="background:#F77716;color:#fff;text-decoration:none;font-weight:700;padding:12px 20px;border-radius:8px;display:inline-block">Abrir la carpeta de protocolos</a></p>` : "";
+  const cuerpo = a.bienvenida
+    ? `<p style="font-size:14px;line-height:1.6">${saludo}:</p>
+<p style="font-size:14px;line-height:1.6">Desde hoy SEREIN le entrega los <b>protocolos de calidad</b> de su trabajo de forma automática. Cada vez que cerremos un protocolo (inicio de granallado, granallado y pintura o ensayo de adherencia) recibirá un correo como este con el PDF adjunto.</p>
+<p style="font-size:14px;line-height:1.6">Además dejamos para usted una <b>carpeta compartida en Google Drive</b> donde quedan todos los protocolos de esta nota de venta, siempre al día. La compartimos como lectura con este mismo correo.</p>
+${boton}
+<p style="font-size:14px;line-height:1.6">Adjuntamos el primer protocolo: <b>${esc(a.protocolo || archivo)}</b>.</p>`
+    : `<p style="font-size:14px;line-height:1.6">${saludo}:</p>
+<p style="font-size:14px;line-height:1.6">Se cerró un nuevo protocolo de calidad de su trabajo: <b>${esc(a.protocolo || archivo)}</b>. Va adjunto en PDF y ya quedó también en su carpeta compartida.</p>
+${boton}`;
+  return `<div style="font-family:Inter,Arial,sans-serif;color:#191C20;max-width:560px;margin:0 auto">
+<div style="border-bottom:3px solid #F77716;padding-bottom:10px;margin-bottom:16px"><div style="font-size:11px;letter-spacing:.08em;color:#5A636E">SEREIN GROUP · CONTROL DE CALIDAD</div><div style="font-size:17px;font-weight:800">${esc(cliente)}${ref ? ' <span style="color:#5A636E;font-weight:600">· ' + ref + "</span>" : ""}</div></div>
+${cuerpo}
+<p style="font-size:12.5px;color:#5A636E;line-height:1.6">Si tiene observaciones sobre este protocolo, responda este correo y lo atenderá Control de Calidad de SEREIN.</p>
+<p style="font-size:12px;color:#9AA3AD;margin-top:18px">SEREIN Group · Servicios de Revestimientos Industriales · este correo lo genera el sistema de gestión al cerrar cada protocolo.</p></div>`;
+}
+
+async function enviarAvisoCliente(a: Aviso, pdfBase64: string, archivo: string, carpetaLink: string | null, cliente: string, nv: string): Promise<{ ok: boolean; error?: string }> {
+  const apiKey = (Deno.env.get("RESEND_API_KEY") || "").trim();
+  const from = (Deno.env.get("ALERTAS_EMAIL_FROM") || "").trim();
+  const copia = (Deno.env.get("ALERTAS_EMAIL_TO") || "").split(",").map(x => x.trim()).filter(correoValido);
+  if (!apiKey || !from) return { ok: false, error: "Faltan los secretos RESEND_API_KEY o ALERTAS_EMAIL_FROM." };
+  const asunto = a.bienvenida
+    ? `Sus protocolos de calidad en línea · ${cliente}${nv ? " · NV " + nv : ""} · SEREIN`
+    : `Nuevo protocolo: ${a.protocolo || archivo}${nv ? " · NV " + nv : ""} · SEREIN`;
+  const res = await fetch("https://api.resend.com/emails", {
+    method: "POST", headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" },
+    body: JSON.stringify({ from, to: a.correos, cc: copia.length ? copia : undefined, reply_to: copia[0] || undefined, subject: asunto, html: htmlAviso(a, carpetaLink, archivo, cliente, nv), attachments: [{ filename: archivo, content: pdfBase64 }] }),
+  });
+  if (!res.ok) return { ok: false, error: "Resend " + res.status + ": " + (await res.text()).slice(0, 160) };
+  return { ok: true };
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   const acceso = await autorizarPeticion(req);
@@ -178,7 +252,7 @@ Deno.serve(async (req) => {
     const cred = JSON.parse(credRaw);
     const rootId = Deno.env.get("DRIVE_ROOT_FOLDER_ID") || ROOT_FOLDER_ID_DEFAULT;
 
-    const { pdfBase64, filename, cliente, nv } = await req.json();
+    const { pdfBase64, filename, cliente, nv, aviso } = await req.json();
     if (!pdfBase64) throw new Error("Falta pdfBase64 en la solicitud.");
     if (!filename) throw new Error("Falta filename en la solicitud.");
 
@@ -214,7 +288,20 @@ Deno.serve(async (req) => {
     if (!subida.ok) throw new Error("No se pudo subir el archivo a Drive: " + (await subida.text()).slice(0, 400));
     const resultado = await subida.json();
 
-    return new Response(JSON.stringify({ ok: true, fileId: resultado.id, webViewLink: resultado.webViewLink }), {
+    // Aviso al cliente (opcional): compartir la carpeta y mandar el correo con el PDF.
+    let avisoOut: any = null;
+    if (aviso && Array.isArray(aviso.correos)) {
+      const correos = [...new Set((aviso.correos as unknown[]).map(c => String(c || "").trim().toLowerCase()).filter(correoValido))];
+      if (correos.length) {
+        const carpetaLink = `https://drive.google.com/drive/folders/${folderId}`;
+        const comp = await compartirCarpeta(token, folderId, correos).catch(e => ({ nuevos: [] as string[], errores: [String(e?.message || e)] }));
+        const a: Aviso = { ...aviso, correos, bienvenida: !!aviso.bienvenida };
+        const env = await enviarAvisoCliente(a, pdfBase64, filename, carpetaLink, cliente || "Sin cliente", nvLimpio && nvLimpio !== "—" ? nvLimpio : "").catch(e => ({ ok: false, error: String(e?.message || e) }));
+        avisoOut = { correos, bienvenida: a.bienvenida, carpetaLink, compartidos: comp.nuevos, enviado: env.ok, error: [env.ok ? "" : "Correo: " + env.error, ...comp.errores.map(x => "Compartir: " + x)].filter(Boolean).join(" · ") || null };
+      } else avisoOut = { correos: [], enviado: false, error: "Ningún correo válido para avisar." };
+    }
+
+    return new Response(JSON.stringify({ ok: true, fileId: resultado.id, webViewLink: resultado.webViewLink, carpetaLink: `https://drive.google.com/drive/folders/${folderId}`, aviso: avisoOut }), {
       status: 200,
       headers: { ...CORS, "Content-Type": "application/json" },
     });
