@@ -7,6 +7,9 @@ import { hoyISO } from './vencimientos.js'
 
 import { SEREIN } from './theme-serein.js'
 import { ocDeFactura, facturasDeOC, guardarOcFrescoEn, ocNeto } from './OrdenesCompraModule.jsx'
+import { CC_DEFS } from './proyectos-data.js'
+import { ChipsReparto, ChipReparto } from './ProrrateoEditor.jsx'
+import { validarReparto, conMontos, repartirIguales, redondear, detalleReparto, repartirProporcional } from './prorrateo.js'
 // Paleta reskineada a la identidad Serein 2026 — mismas claves, solo cambian los valores hex.
 const C = { navy: SEREIN.ink, orange: SEREIN.orange, gray: SEREIN.fog, border: SEREIN.line, text: SEREIN.text, green: SEREIN.green, red: SEREIN.red, mut: SEREIN.textFaint }
 const clp = n => '$' + Math.round(Number(n) || 0).toLocaleString('es-CL')
@@ -52,7 +55,30 @@ export default function LibroComprasModule({ esGerencia = true, ots = [], factor
   // cambios de otros modulos/pestañas, y persiste de inmediato (mismo
   // patron ya probado en OTModule.jsx/FacturasModule.jsx) para no perder
   // la imputacion si la persona navega antes del guardado general.
-  const imputarFicha = async (r, otNum, ccCode) => {
+  // Prorrateo (2026-12-11, maqueta 2): la factura se reparte en varias OT / CC.
+  // El reparto vive en libro_compras.reparto (jsonb); ot_id / cc_ot quedan con
+  // la primera parte para no romper lo que filtra por ot_id.
+  const [repartiendo, setRepartiendo] = useState(null)   // { r, filas }
+  const ccsReparto = n => { const p = proyDeOT(n); const codes = p ? [...new Set([...CC_DEFS.map(c => c.id), ...Object.keys(p.cc || {}), ...(p.compras || []).map(c => c.cc)])].filter(Boolean) : CC_DEFS.map(c => c.id); return codes.map(c => ({ id: c, nombre: (p && p.ccNombres && p.ccNombres[c]) || (CC_DEFS.find(d => d.id === c) || {}).nombre || c })) }
+  const m2Reparto = n => { const p = proyDeOT(n); if (p && Number(p.m2) > 0) return Number(p.m2); const o = (ots || []).find(x => String(x.numero || '') === String(n || '').trim()); return o ? (Number(o.m2) || 0) : 0 }
+  const netoFila = r => Math.round(Number(r.exenta ? (r.document_total || r.neto) : r.neto) || 0)
+  const abrirReparto = r => {
+    const previas = Array.isArray(r.reparto) && r.reparto.length ? r.reparto.map(x => ({ ...x })) : (r.ot_id ? [{ ot: r.ot_id, cc: r.cc_ot || '' }] : [])
+    setRepartiendo({ r, filas: previas.length === 1 ? conMontos(previas, repartirIguales(netoFila(r), 1), netoFila(r)) : previas })
+  }
+  const guardarReparto = async () => {
+    const { r, filas } = repartiendo
+    const partes = filas.map(f => ({ ot: String(f.ot).trim(), cc: String(f.cc).trim(), pct: Number(f.pct) || 0, monto: redondear(f.monto) }))
+    setRepartiendo(null)
+    setCampo(r.id, 'reparto', partes); setCampo(r.id, 'ot_id', partes[0].ot); setCampo(r.id, 'cc_ot', partes[0].cc)
+    imputarFicha({ ...r, reparto: partes }, partes[0].ot, partes[0].cc, partes)
+  }
+  const quitarReparto = async r => {
+    setRepartiendo(null)
+    setCampo(r.id, 'reparto', null); setCampo(r.id, 'ot_id', ''); setCampo(r.id, 'cc_ot', '')
+    imputarFicha({ ...r, reparto: null }, '', '')
+  }
+  const imputarFicha = async (r, otNum, ccCode, partes = null) => {
     if (!setProyectos) return
     try { await pullState() } catch (e) {}
     let fresco = null
@@ -60,8 +86,15 @@ export default function LibroComprasModule({ esGerencia = true, ots = [], factor
     const base = Array.isArray(fresco) ? fresco : (proyectos || [])
     const nuevo = base.map(p => {
       const compras = (p.compras || []).filter(c => c.libroId !== r.id)
+      const signo = String(r.document_type || '').trim() === '61' ? -1 : 1
+      const fila = (monto, cc, extra) => ({ id: 'lc' + r.id, proveedor: r.provider_name || '', folio: r.document_number || '', rut: r.provider_rut || '', monto: signo * monto, cc, fecha: r.emission_date || '', detalle: 'SII ' + (r.document_type || '') + (r.exenta ? ' (Exenta)' : ''), exento: !!r.exenta, origen: 'libro', libroId: r.id, ...extra })
+      if (partes && partes.length > 1) {
+        const mias = partes.filter(x => String(x.ot).trim() === otNumProy(p))
+        if (!mias.length) return { ...p, compras }
+        return { ...p, compras: [...compras, ...mias.map((x, i) => fila(redondear(x.monto), x.cc, { id: 'lc' + r.id + (i ? '-' + i : ''), prorrateo: { id: 'lc' + r.id, total: netoFila(r), partes } }))] }
+      }
       if (otNumProy(p) !== String(otNum || '').trim() || !ccCode) return { ...p, compras }
-      return { ...p, compras: [...compras, { id: 'lc' + r.id, proveedor: r.provider_name || '', folio: r.document_number || '', rut: r.provider_rut || '', monto: (String(r.document_type || '').trim() === '61' ? -1 : 1) * Math.round(Number(r.exenta ? (r.document_total || r.neto) : r.neto) || 0), cc: ccCode, fecha: r.emission_date || '', detalle: 'SII ' + (r.document_type || '') + (r.exenta ? ' (Exenta)' : ''), exento: !!r.exenta, origen: 'libro', libroId: r.id }] }
+      return { ...p, compras: [...compras, fila(netoFila(r), ccCode)] }
     })
     try { localStorage.setItem('serein_proyectos', JSON.stringify(nuevo)) } catch (e) {}
     setProyectos(nuevo)
@@ -383,6 +416,20 @@ export default function LibroComprasModule({ esGerencia = true, ots = [], factor
 
   return (
     <div>
+      {repartiendo && (() => { const { r, filas } = repartiendo; const total = netoFila(r); const err = validarReparto(filas, total); const setFilas = fs => setRepartiendo(x => x && ({ ...x, filas: fs })); return (
+        <div onClick={() => setRepartiendo(null)} style={{ position: 'fixed', inset: 0, background: 'rgba(15,26,46,.55)', zIndex: 80, display: 'flex', alignItems: 'flex-start', justifyContent: 'center', padding: '6vh 12px', overflowY: 'auto' }}>
+          <div onClick={e => e.stopPropagation()} style={{ background: '#fff', borderRadius: 10, padding: 18, width: 'min(980px, 100%)', boxShadow: '0 12px 40px rgba(0,0,0,.25)' }}>
+            <div style={{ fontSize: 16, fontWeight: 800, color: C.navy }}>Repartir la factura {r.document_number} · {r.provider_name} · neto {clp(total)}</div>
+            <div style={{ fontSize: 12.5, color: C.mut, margin: '4px 0 12px' }}>Elige las OT, escribe el % de cada una y el centro de costo al que va su parte. Cada proyecto verá solo su parte, con la etiqueta «prorrateada».</div>
+            <ChipsReparto total={total} filas={filas} setFilas={setFilas} ots={otsActivas.filter(o => proyDeOT(o.n)).map(o => ({ n: o.n, etq: o.etq }))} ccsDe={ccsReparto} m2De={m2Reparto} />
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 14, flexWrap: 'wrap' }}>
+              <button onClick={guardarReparto} disabled={!!err} style={{ background: err ? '#C9CED6' : C.orange, color: '#fff', border: 'none', padding: '8px 16px', cursor: err ? 'not-allowed' : 'pointer', fontSize: 13, fontWeight: 700, borderRadius: 6 }}>Imputar a {filas.length} OT</button>
+              <button onClick={() => setRepartiendo(null)} style={{ background: '#fff', border: '1px solid ' + C.border, padding: '8px 12px', cursor: 'pointer', fontSize: 13, borderRadius: 6 }}>Cancelar</button>
+              {Array.isArray(r.reparto) && r.reparto.length > 1 && <button onClick={() => quitarReparto(r)} style={{ background: 'none', border: 'none', color: C.red, cursor: 'pointer', fontSize: 12, marginLeft: 'auto' }}>Quitar el prorrateo (deja la factura sin OT)</button>}
+              {err && filas.length >= 2 && <span style={{ fontSize: 12, color: C.red }}>{err}</span>}
+            </div>
+          </div>
+        </div>) })()}
       <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
         <button onClick={() => setSub('doc')} style={{ padding: '6px 14px', borderRadius: 8, cursor: 'pointer', fontSize: 13, fontWeight: 600, border: '1px solid ' + C.border, background: sub === 'doc' ? '#FDECDD' : '#fff', color: sub === 'doc' ? '#C2570B' : '#5A636E' }}>Documentos</button>
         <button onClick={() => setSub('sindoc')} style={{ padding: '6px 14px', borderRadius: 8, cursor: 'pointer', fontSize: 13, fontWeight: 600, border: '1px solid ' + C.border, background: sub === 'sindoc' ? '#FDECDD' : '#fff', color: sub === 'sindoc' ? '#C2570B' : '#5A636E' }}>Compras sin documentos{totalSinDoc ? ' (' + clp(totalSinDoc) + ')' : ''}</button>
@@ -648,10 +695,15 @@ export default function LibroComprasModule({ esGerencia = true, ots = [], factor
                   <td style={{ padding: '7px 10px', textAlign: 'right', whiteSpace: 'nowrap', color: esNC(r) ? C.red : C.orange }}>{clp(sgn(r) * (r.exenta ? 0 : r.iva))}</td>
                   <td style={{ padding: '7px 10px', textAlign: 'right', whiteSpace: 'nowrap', fontWeight: 700, color: esNC(r) ? C.red : undefined }}>{clp(sgn(r) * (r.document_total || 0))}{(() => { const ns = esNC(r) ? [] : ncsDe(r); return ns.length ? <div style={{ fontSize: 10.5, fontWeight: 500, color: C.red }}>NC −{clp(sum(ns, 'document_total'))} · saldo {clp((+r.document_total || 0) - sum(ns, 'document_total'))}</div> : null })()}</td>
                   <td style={{ padding: '7px 10px' }}>
-                    <select style={{ ...sel, minWidth: 130 }} value={r.ot_id || ''} onChange={e => { const v = e.target.value; setCampo(r.id, 'ot_id', v); setCampo(r.id, 'cc_ot', ''); imputarFicha(r, v, '') }}>
+                    {Array.isArray(r.reparto) && r.reparto.length > 1 ? (
+                      <div><ChipReparto partes={r.reparto} titulo={detalleReparto(r.reparto)} onClick={() => abrirReparto(r)} /><div><button onClick={() => abrirReparto(r)} style={{ background: 'none', border: 'none', color: C.orange, fontSize: 11, cursor: 'pointer', padding: 0, fontWeight: 600 }}>editar reparto</button></div></div>
+                    ) : (<>
+                    <select style={{ ...sel, minWidth: 130 }} value={r.ot_id || ''} onChange={e => { const v = e.target.value; setCampo(r.id, 'ot_id', v); setCampo(r.id, 'cc_ot', ''); if (r.reparto) setCampo(r.id, 'reparto', null); imputarFicha({ ...r, reparto: null }, v, '') }}>
                       <option value="">- sin OT -</option>
                       {otsActivas.map(o => <option key={o.etq} value={o.n}>{o.etq}</option>)}
                     </select>
+                    {!esNC(r) && <div><button onClick={() => abrirReparto(r)} title="Repartir esta factura en varias OT / centros de costo" style={{ background: 'none', border: 'none', color: C.mut, fontSize: 11, cursor: 'pointer', padding: 0 }}>varias OT…</button></div>}
+                    </>)}
                   </td>
                   <td style={{ padding: '7px 10px' }}>
                     {esNC(r) ? <span style={{ color: C.mut }}>—</span> : (() => { const oc = ocDeFactura(ocsTodas, r); const lista = ocsParaFila(r); return (
@@ -662,10 +714,10 @@ export default function LibroComprasModule({ esGerencia = true, ots = [], factor
                       </select>) })()}
                   </td>
                   <td style={{ padding: '7px 10px' }}>
-                    <select style={{ ...sel, minWidth: 150 }} value={r.cc_ot || ''} disabled={ccsDeOT(r.ot_id).length === 0} onChange={e => { const v = e.target.value; setCampo(r.id, 'cc_ot', v); imputarFicha(r, r.ot_id, v) }}>
+                    {Array.isArray(r.reparto) && r.reparto.length > 1 ? <span style={{ fontSize: 11.5, color: C.mut }}>{r.reparto.map(x => x.ot + ' → ' + x.cc).join(' · ')}</span> : <select style={{ ...sel, minWidth: 150 }} value={r.cc_ot || ''} disabled={ccsDeOT(r.ot_id).length === 0} onChange={e => { const v = e.target.value; setCampo(r.id, 'cc_ot', v); imputarFicha(r, r.ot_id, v) }}>
                       <option value="">{ccsDeOT(r.ot_id).length ? '- centro de costo -' : '-'}</option>
                       {ccsDeOT(r.ot_id).map(c => <option key={c.id} value={c.id}>{c.id} · {c.nombre}</option>)}
-                    </select>
+                    </select>}
                   </td>
                   <td style={{ padding: '7px 10px' }}>
                     <select style={{ ...sel, minWidth: 110 }} value={r.centro_costo || ''} onChange={e => setCampo(r.id, 'centro_costo', e.target.value)}>
