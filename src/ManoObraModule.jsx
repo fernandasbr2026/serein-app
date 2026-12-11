@@ -191,12 +191,87 @@ function StatCard({ icon: Icon, color, bg, valor, label }) {
   )
 }
 
+// ================= SELECTOR DE OT / OC =================
+// Antes se listaban TODAS las OT como botones (cientos): ahora se escribe y
+// aparecen solo las que coinciden. Las elegidas quedan como chips con una X.
+// Si lo escrito no existe en la lista, se puede agregar igual (OT/OC manual).
+function SelectorOT({ opciones = [], valor = [], onChange, compacto = false, placeholder = 'Escribe el número de OT/OC (ej: 914) y elígela…' }) {
+  const [texto, setTexto] = useState('')
+  const [abierto, setAbierto] = useState(false)
+  const [idx, setIdx] = useState(0)
+  const caja = useRef(null)
+  const q = texto.trim().toLowerCase()
+  const qDig = q.replace(/\D/g, '')
+  const coincidencias = useMemo(() => {
+    if (!q) return []
+    const libres = opciones.filter(o => !valor.includes(o))
+    const empiezaNum = libres.filter(o => qDig && String(o).replace(/\D/g, '').startsWith(qDig))
+    const contiene = libres.filter(o => !empiezaNum.includes(o) && String(o).toLowerCase().includes(q))
+    return [...empiezaNum, ...contiene].slice(0, 12)
+  }, [q, qDig, opciones, valor])
+  const exacto = opciones.find(o => String(o).toLowerCase() === q)
+  // Si escribió solo el número y ya hay una OT con ese número exacto, no se ofrece «agregar» para no crear una repetida.
+  const mismoNumero = qDig && /^\d+$/.test(q) && coincidencias.some(o => String(o).replace(/\D/g, '') === qDig)
+  const puedeAgregarLibre = q && !exacto && !mismoNumero && !valor.some(v => String(v).toLowerCase() === q)
+  const filas = [...coincidencias, ...(puedeAgregarLibre ? [{ libre: texto.trim() }] : [])]
+  useEffect(() => { setIdx(0) }, [q])
+  useEffect(() => {
+    const fuera = e => { if (caja.current && !caja.current.contains(e.target)) setAbierto(false) }
+    document.addEventListener('mousedown', fuera); return () => document.removeEventListener('mousedown', fuera)
+  }, [])
+  const elegir = fila => {
+    const v = typeof fila === 'object' && fila ? fila.libre : fila
+    if (!v || valor.includes(v)) return
+    onChange([...valor, v]); setTexto(''); setAbierto(false)
+  }
+  const quitar = v => onChange(valor.filter(x => x !== v))
+  const teclas = e => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); setAbierto(true); setIdx(i => Math.min(i + 1, filas.length - 1)) }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setIdx(i => Math.max(i - 1, 0)) }
+    else if (e.key === 'Enter') { e.preventDefault(); if (filas[idx] !== undefined) elegir(filas[idx]) }
+    else if (e.key === 'Escape') setAbierto(false)
+    else if (e.key === 'Backspace' && !texto && valor.length) quitar(valor[valor.length - 1])
+  }
+  const fs = compacto ? 12 : 13
+  return (
+    <div ref={caja} style={{ position: 'relative', marginBottom: compacto ? 8 : 10 }}>
+      <div onClick={() => caja.current && caja.current.querySelector('input').focus()}
+        style={{ ...inp, display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', padding: compacto ? '5px 8px' : '7px 10px', cursor: 'text', background: '#fff' }}>
+        {valor.map(v => (
+          <span key={v} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, background: C.carbon, color: '#fff', borderRadius: 6, padding: compacto ? '3px 8px' : '5px 10px', fontSize: fs, fontFamily: "'JetBrains Mono',monospace" }}>
+            {v}
+            <button type="button" onClick={e => { e.stopPropagation(); quitar(v) }} title="Quitar" aria-label={`Quitar ${v}`}
+              style={{ background: 'none', border: 'none', color: '#fff', cursor: 'pointer', padding: 0, fontSize: fs + 2, lineHeight: 1 }}>×</button>
+          </span>
+        ))}
+        <input value={texto} placeholder={valor.length ? 'Agregar otra…' : placeholder}
+          onChange={e => { setTexto(e.target.value); setAbierto(true) }} onFocus={() => setAbierto(true)} onKeyDown={teclas}
+          style={{ flex: 1, minWidth: 180, border: 'none', outline: 'none', fontSize: fs, padding: '3px 2px', background: 'transparent' }} />
+      </div>
+      {abierto && q && (
+        <div style={{ position: 'absolute', zIndex: 30, top: '100%', left: 0, right: 0, marginTop: 4, background: '#fff', border: '1px solid #DFE4EA', borderRadius: 8, boxShadow: '0 8px 24px rgba(0,0,0,.10)', maxHeight: 260, overflowY: 'auto' }}>
+          {filas.length === 0 && <div style={{ padding: '10px 12px', fontSize: fs, color: C.gris }}>Ya está agregada.</div>}
+          {filas.map((fila, i) => {
+            const esLibre = typeof fila === 'object'
+            return (
+              <div key={esLibre ? '__libre' : fila} onMouseDown={e => { e.preventDefault(); elegir(fila) }} onMouseEnter={() => setIdx(i)}
+                style={{ padding: '8px 12px', fontSize: fs, cursor: 'pointer', background: i === idx ? '#FDECDD' : '#fff', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, fontFamily: esLibre ? 'inherit' : "'JetBrains Mono',monospace", color: C.carbon }}>
+                <span>{esLibre ? <>Agregar «<b>{fila.libre}</b>» (no está en la lista)</> : fila}</span>
+                {i === idx && <span style={{ fontSize: 11, color: C.gris }}>Enter</span>}
+              </div>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
+}
+
 // ================= REGISTRO DIARIO =================
 function RegistroDiario({ mo, setMo, otsDisponibles, esGerencia, usuario, areas }) {
   const [f, setF] = useState({ fecha: hoy(), area: areas[0] || 'Santa Rosa', jornada: 'Completa', ots: [], otManual: '', obs: '', estados: {} })
   const [guardado, setGuardado] = useState(false)
   const [busca, setBusca] = useState('')
-  const toggle = (lista, v) => lista.includes(v) ? lista.filter(x => x !== v) : [...lista, v]
   const setEstado = (tid, cambios) => setF(s => ({ ...s, estados: { ...s.estados, [tid]: { ...(s.estados[tid] || {}), ...cambios } } }))
   const factor = f.jornada === 'Media' ? 0.5 : 1
 
@@ -267,19 +342,7 @@ function RegistroDiario({ mo, setMo, otsDisponibles, esGerencia, usuario, areas 
         </div>
 
         <div style={{ fontSize: 12, color: C.gris, marginBottom: 6 }}>OT / OC trabajadas hoy (aplica a quienes marques "Trabajó")</div>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
-          {otsDisponibles.map(o => {
-            const sel = f.ots.includes(o)
-            return (
-              <button key={o} onClick={() => setF({ ...f, ots: toggle(f.ots, o) })}
-                style={{ background: sel ? C.carbon : '#fff', color: sel ? '#fff' : C.carbon, border: `1px solid ${sel ? C.carbon : '#DFE4EA'}`, borderRadius: 6, padding: '7px 12px', cursor: 'pointer', fontSize: 13, fontFamily: "'JetBrains Mono',monospace" }}>
-                {o}
-              </button>
-            )
-          })}
-        </div>
-        <input placeholder="Otra OT/OC no listada (ej: OT 385, OC 5312 — separa con coma)" value={f.otManual}
-          onChange={e => setF({ ...f, otManual: e.target.value })} style={{ ...inp, width: '100%', marginBottom: 8 }} />
+        <SelectorOT opciones={otsDisponibles} valor={f.ots} onChange={ots => setF({ ...f, ots })} />
         <label style={{ fontSize: 12, color: C.gris }}>Observaciones (opcional, aplica a todo el registro del día)
           <textarea value={f.obs} onChange={e => setF({ ...f, obs: e.target.value })} rows={2} style={{ ...inp, width: '100%', marginTop: 4, resize: 'vertical' }} />
         </label>
@@ -393,7 +456,6 @@ function HorasExtras({ mo, setMo, otsDisponibles, esGerencia, usuario }) {
   }, [tipo, f.fecha, f.horaFin, f.colacionTocada])
 
   const toggleTrab = id => setF(s => ({ ...s, trabajadorIds: s.trabajadorIds.includes(id) ? s.trabajadorIds.filter(x => x !== id) : [...s.trabajadorIds, id] }))
-  const toggleOt = o => setF(s => ({ ...s, ots: s.ots.includes(o) ? s.ots.filter(x => x !== o) : [...s.ots, o] }))
   const horas = tipo === 'Semana' ? horasEntre(f.horaInicio, f.horaFin) : null
 
   async function guardar() {
@@ -469,18 +531,7 @@ function HorasExtras({ mo, setMo, otsDisponibles, esGerencia, usuario }) {
         )}
 
         <div style={{ fontSize: 12, color: C.gris, marginBottom: 6 }}>OT / OC asociada (puedes marcar varias — el costo se reparte en partes iguales entre todas)</div>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
-          {otsDisponibles.map(o => {
-            const sel = f.ots.includes(o)
-            return (
-              <button key={o} onClick={() => toggleOt(o)}
-                style={{ background: sel ? C.carbon : '#fff', color: sel ? '#fff' : C.carbon, border: `1px solid ${sel ? C.carbon : '#DFE4EA'}`, borderRadius: 6, padding: '7px 12px', cursor: 'pointer', fontSize: 13, fontFamily: "'JetBrains Mono',monospace" }}>
-                {o}
-              </button>
-            )
-          })}
-        </div>
-        <input placeholder="U otras OT/OC no listadas (ej: OT 385, OC 5312 — separa con coma)" value={f.otManual} onChange={e => setF({ ...f, otManual: e.target.value })} style={{ ...inp, width: '100%', marginBottom: 10 }} />
+        <SelectorOT opciones={otsDisponibles} valor={f.ots} onChange={ots => setF(s => ({ ...s, ots }))} />
 
         <div style={{ fontSize: 12, color: C.gris, marginBottom: 6 }}>Trabajadores que corresponden (marca todos los que se quedaron)</div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
@@ -620,7 +671,6 @@ function FilaEditarAsistencia({ a, trabajador, otsDisponibles, esGerencia = true
   // Sin esGerencia (ej. editora de asistencia sin ver valores) no se
   // calcula costoDia — evita exponer el pago/descuento en pesos al editar.
   const preview = (esGerencia && trabajador && f.tipo === 'Trabajó') ? costoDia(trabajador, f.tipo, f.horaLlegada, factor, f.horaSalida, a.fecha) : null
-  const toggleOt = o => setF(s => ({ ...s, ots: s.ots.includes(o) ? s.ots.filter(x => x !== o) : [...s.ots, o] }))
   return (
     <tr style={{ background: '#FFF7E6' }}>
       <td colSpan={99} style={{ padding: 12 }}>
@@ -637,11 +687,7 @@ function FilaEditarAsistencia({ a, trabajador, otsDisponibles, esGerencia = true
           </div>
         )}
         {f.tipo === 'Trabajó' && (
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
-            {otsDisponibles.map(o => (
-              <button key={o} onClick={() => toggleOt(o)} style={{ background: f.ots.includes(o) ? C.carbon : '#fff', color: f.ots.includes(o) ? '#fff' : C.carbon, border: `1px solid ${f.ots.includes(o) ? C.carbon : '#DFE4EA'}`, borderRadius: 6, padding: '4px 9px', cursor: 'pointer', fontSize: 12, fontFamily: "'JetBrains Mono',monospace" }}>{o}</button>
-            ))}
-          </div>
+          <SelectorOT compacto opciones={otsDisponibles} valor={f.ots} onChange={ots => setF(s => ({ ...s, ots }))} />
         )}
         <input placeholder="Observación" value={f.obs} onChange={e => setF({ ...f, obs: e.target.value })} style={{ ...inp, width: '100%', marginBottom: 8 }} />
         {preview && <div style={{ fontSize: 12, color: C.gris, marginBottom: 8 }}>Atraso: {preview.atrasoMin} min (−{clp(preview.descuentoAtraso)}){preview.salidaAnticipadaMin > 0 ? ` · Salida anticipada: ${preview.salidaAnticipadaMin} min (−${clp(preview.descuentoSalida)})` : ''} · Pago: <b>{clp(preview.pago)}</b></div>}
@@ -657,7 +703,6 @@ function FilaEditarAsistencia({ a, trabajador, otsDisponibles, esGerencia = true
 // selectores de HorasExtras.
 function FilaEditarHorasExtras({ h, otsDisponibles, onGuardar, onCancelar }) {
   const [f, setF] = useState({ tipo: h.tipo || 'Semana', horaInicio: h.horaInicio || '', horaFin: h.horaFin || '', ots: otsDeExtra(h), obs: h.obs || '', colacion: ((h.costo && h.costo.colacion) || 0) > 0 })
-  const toggleOt = o => setF(s => ({ ...s, ots: s.ots.includes(o) ? s.ots.filter(x => x !== o) : [...s.ots, o] }))
   const horasPreview = f.tipo === 'Semana' ? horasEntre(f.horaInicio, f.horaFin) : null
   return (
     <tr style={{ background: '#FFF7E6' }}>
@@ -674,11 +719,7 @@ function FilaEditarHorasExtras({ h, otsDisponibles, onGuardar, onCancelar }) {
             {horasPreview != null && <div style={{ fontSize: 12, color: C.gris }}>{horasPreview} h</div>}
           </div>
         )}
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
-          {otsDisponibles.map(o => (
-            <button key={o} onClick={() => toggleOt(o)} style={{ background: f.ots.includes(o) ? C.carbon : '#fff', color: f.ots.includes(o) ? '#fff' : C.carbon, border: `1px solid ${f.ots.includes(o) ? C.carbon : '#DFE4EA'}`, borderRadius: 6, padding: '4px 9px', cursor: 'pointer', fontSize: 12, fontFamily: "'JetBrains Mono',monospace" }}>{o}</button>
-          ))}
-        </div>
+        <SelectorOT compacto opciones={otsDisponibles} valor={f.ots} onChange={ots => setF(s => ({ ...s, ots }))} />
         {(f.tipo === 'Semana' || f.tipo === 'TurnoNoche') && (
           <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, marginBottom: 8 }}><input type="checkbox" checked={f.colacion} onChange={e => setF({ ...f, colacion: e.target.checked })} /> Corresponde colación</label>
         )}
