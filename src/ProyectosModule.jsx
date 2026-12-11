@@ -36,6 +36,8 @@ const facturasDeOT = (facturasProy, p) => [
 import { SEREIN } from './theme-serein.js'
 import { cuentaDe, guardarCuentaProveedor, TIPOS_CUENTA } from './cuentasProveedor.js'
 import { hoyISO } from './vencimientos.js'
+import { TablaReparto } from './ProrrateoEditor.jsx'
+import { validarReparto, partesACompras, etiquetaProrrateo, detalleReparto, conMontos, repartirIguales } from './prorrateo.js'
 // Paleta reskineada a la identidad Serein 2026 — mismas claves, solo cambian los valores hex.
 const C = { azul: SEREIN.ink, teal: '#0E7A8F', ambar: SEREIN.orange, rojo: SEREIN.red, verde: SEREIN.green, carbon: SEREIN.text, gris: SEREIN.textFaint }
 const clp = n => '$' + Math.round(n || 0).toLocaleString('es-CL')
@@ -215,9 +217,19 @@ const guardarCuentaDeCompra = (contactos, setContactos, d) => {
   if (previa && previa.banco === d.banco && previa.numeroCuenta === d.numeroCuenta && previa.tipoCuenta === d.tipoCuenta) return
   guardarCuentaProveedor(contactos, setContactos, { nombre: d.proveedor, rut: d.rut }, d)
 }
-function FormCompra({ p, onAdd, onCancel, params, contactos, setContactos }) {
+function FormCompra({ p, onAdd, onCancel, params, contactos, setContactos, proyectosTodos = [], onAddProrrateo = null }) {
   // Antes, si faltaba el proveedor o el monto, el botón no hacía nada y parecía que «no se guardaba».
   const [aviso, setAviso] = useState('')
+  // Prorrateo (2026-12-11): la misma factura repartida en varias OT / CC. La
+  // primera fila es siempre este proyecto; cada parte se guarda como una compra
+  // propia en su proyecto (ver partesACompras).
+  const [modo, setModo] = useState('una')
+  const [filas, setFilas] = useState([{ ot: String(p.ot || '').trim(), cc: CC_DEFS[0].id, pct: 100, monto: 0 }])
+  const otsReparto = (proyectosTodos || []).filter(x => !x.cerrado && String(x.ot || '').trim()).map(x => ({ n: String(x.ot).trim(), etq: 'OT ' + String(x.ot).trim() + (x.cliente ? ' · ' + x.cliente : '') + (x.nombre && !String(x.nombre).includes(String(x.cliente || '\u0000')) && !/^OT\s/i.test(x.nombre) ? ' · ' + x.nombre : '') }))
+  const proyDeOT = n => (proyectosTodos || []).find(x => String(x.ot || '').trim() === String(n || '').trim()) || (String(n || '').trim() === String(p.ot || '').trim() ? p : null)
+  const ccsDeOT = n => { const x = proyDeOT(n); return (x ? ccCodigos(x) : CC_DEFS.map(c => c.id)).map(id => ({ id, nombre: x ? nombreCC(x, id) : nombreDefault(id) })) }
+  const m2DeOT = n => { const x = proyDeOT(n); return x ? (Number(x.m2) || 0) : 0 }
+  const activarProrrateo = () => { setModo('varias'); if (filas.length < 2) { const otra = otsReparto.find(o => o.n !== String(p.ot || '').trim()); const nf = [{ ot: String(p.ot || '').trim(), cc: f.cc }, ...(otra ? [{ ot: otra.n, cc: (ccsDeOT(otra.n)[0] || {}).id || CC_DEFS[0].id }] : [])]; setFilas(conMontos(nf, repartirIguales(num(f.monto), nf.length), num(f.monto))) } }
   const [f, setF] = useState({ proveedor: '', detalle: '', fecha: '', monto: '', cc: CC_DEFS[0].id, folio: '', rut: '', exento: false, abonado: '', pagadaCompleta: false, formaPago: 'Contado', vencimiento: '', factorizada: false, factoringNombre: '', ...CUENTA_VACIA })
   const bruto = montoBrutoCompra({ monto: num(f.monto), exento: f.exento })
   return (
@@ -226,13 +238,25 @@ function FormCompra({ p, onAdd, onCancel, params, contactos, setContactos }) {
         <input style={{ ...inp, width: 130 }} placeholder="Proveedor" value={f.proveedor} onChange={e => setF({ ...f, proveedor: e.target.value })} />
         <input style={{ ...inp, width: 100 }} placeholder="N° doc / folio" value={f.folio} onChange={e => setF({ ...f, folio: e.target.value })} />
         <input style={{ ...inp, width: 110 }} placeholder="RUT proveedor" value={f.rut} onChange={e => setF({ ...f, rut: e.target.value })} />
-        <select style={{ ...inp }} value={f.cc} onChange={e => setF({ ...f, cc: e.target.value })}>
+        {modo === 'una' && <select style={{ ...inp }} value={f.cc} onChange={e => setF({ ...f, cc: e.target.value })}>
           {ccCodigos(p).map(id => <option key={id} value={id}>{id} · {nombreCC(p, id)}</option>)}
-        </select>
+        </select>}
         <input style={{ ...inp, width: 130 }} placeholder="Detalle (opcional)" value={f.detalle} onChange={e => setF({ ...f, detalle: e.target.value })} />
         <label style={{ fontSize: 11, color: C.gris }}>Fecha emisión<input style={{ ...inp, width: 120, display: 'block' }} type="date" value={f.fecha} onChange={e => setF({ ...f, fecha: e.target.value })} /></label>
         <input style={{ ...inp, width: 120 }} placeholder="Monto neto CLP" value={f.monto} onChange={e => setF({ ...f, monto: e.target.value })} /><label style={{ fontSize: 12, color: C.gris, display: 'flex', alignItems: 'center', gap: 4 }}><input type="checkbox" checked={!!f.exento} onChange={e => setF({ ...f, exento: e.target.checked })} /> Exenta (sin IVA)</label>
       </div>
+      {onAddProrrateo && (
+        <div style={{ marginTop: 8 }}>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+            <span style={{ fontSize: 11, fontWeight: 700, color: C.gris, textTransform: 'uppercase' }}>Imputación</span>
+            <div style={{ display: 'inline-flex', border: '1px solid #CFD6DE', borderRadius: 18, overflow: 'hidden' }}>
+              <button type="button" onClick={() => setModo('una')} style={{ border: 'none', padding: '5px 12px', fontSize: 12, cursor: 'pointer', background: modo === 'una' ? SEREIN.ink : '#fff', color: modo === 'una' ? '#fff' : C.carbon, fontWeight: 600 }}>Una sola OT</button>
+              <button type="button" onClick={activarProrrateo} style={{ border: 'none', padding: '5px 12px', fontSize: 12, cursor: 'pointer', background: modo === 'varias' ? SEREIN.ink : '#fff', color: modo === 'varias' ? '#fff' : C.carbon, fontWeight: 600 }}>Prorratear en varias OT / CC</button>
+            </div>
+          </div>
+          {modo === 'varias' && <TablaReparto total={num(f.monto)} filas={filas} setFilas={setFilas} ots={otsReparto} ccsDe={ccsDeOT} m2De={m2DeOT} fijarPrimera />}
+        </div>
+      )}
       <CampoCuentaProveedor valor={f} setValor={c => setF(s => ({ ...s, ...c }))} proveedor={f.proveedor} rut={f.rut} contactos={contactos} />
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginTop: 8, paddingTop: 8, borderTop: '1px dashed #DFE4EA' }}>
         <select style={inp} value={f.formaPago} onChange={e => setF({ ...f, formaPago: e.target.value })}>
@@ -252,8 +276,8 @@ function FormCompra({ p, onAdd, onCancel, params, contactos, setContactos }) {
         <label style={{ fontSize: 12, color: C.gris, display: 'flex', alignItems: 'center', gap: 4 }}><input type="checkbox" checked={f.pagadaCompleta} onChange={e => setF({ ...f, pagadaCompleta: e.target.checked })} /> Pagada por completo</label>
       </div>
       <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-        <button onClick={() => { if (!String(f.proveedor || '').trim()) { setAviso('Falta el proveedor.'); return } if (!(num(f.monto) > 0)) { setAviso('Falta el monto neto CLP de la compra (el campo «Abonado» es solo lo ya pagado).'); return } setAviso(''); { const ok = onAdd({ proveedor: f.proveedor, detalle: f.detalle, fecha: f.fecha || '—', monto: num(f.monto), cc: f.cc, folio: f.folio, rut: f.rut, exento: !!f.exento, abonado: f.pagadaCompleta ? bruto : num(f.abonado), formaPago: f.formaPago, vencimiento: f.formaPago === 'Programado' ? f.vencimiento : '', factorizada: !!f.factorizada, factoringNombre: f.factorizada ? f.factoringNombre.trim() : '', banco: f.banco, tipoCuenta: f.tipoCuenta, numeroCuenta: f.numeroCuenta }); if (ok !== false) guardarCuentaDeCompra(contactos, setContactos, f) } }}
-          style={{ background: C.verde, color: '#fff', border: 'none', padding: '7px 14px', cursor: 'pointer', fontSize: 13 }}>Agregar compra</button>
+        <button onClick={() => { if (!String(f.proveedor || '').trim()) { setAviso('Falta el proveedor.'); return } if (!(num(f.monto) > 0)) { setAviso('Falta el monto neto CLP de la compra (el campo «Abonado» es solo lo ya pagado).'); return } setAviso(''); if (modo === 'varias') { const err = validarReparto(filas, num(f.monto)); if (err) { setAviso(err); return } const base = { proveedor: f.proveedor, detalle: f.detalle, fecha: f.fecha || '—', folio: f.folio, rut: f.rut, exento: !!f.exento, abonado: f.pagadaCompleta ? bruto : num(f.abonado), formaPago: f.formaPago, vencimiento: f.formaPago === 'Programado' ? f.vencimiento : '', factorizada: !!f.factorizada, factoringNombre: f.factorizada ? f.factoringNombre.trim() : '', banco: f.banco, tipoCuenta: f.tipoCuenta, numeroCuenta: f.numeroCuenta }; const ok = onAddProrrateo(partesACompras(filas, base, num(f.monto))); if (ok !== false) guardarCuentaDeCompra(contactos, setContactos, f); return } { const ok = onAdd({ proveedor: f.proveedor, detalle: f.detalle, fecha: f.fecha || '—', monto: num(f.monto), cc: f.cc, folio: f.folio, rut: f.rut, exento: !!f.exento, abonado: f.pagadaCompleta ? bruto : num(f.abonado), formaPago: f.formaPago, vencimiento: f.formaPago === 'Programado' ? f.vencimiento : '', factorizada: !!f.factorizada, factoringNombre: f.factorizada ? f.factoringNombre.trim() : '', banco: f.banco, tipoCuenta: f.tipoCuenta, numeroCuenta: f.numeroCuenta }); if (ok !== false) guardarCuentaDeCompra(contactos, setContactos, f) } }}
+          style={{ background: C.verde, color: '#fff', border: 'none', padding: '7px 14px', cursor: 'pointer', fontSize: 13 }}>{modo === 'varias' ? 'Agregar compra en las ' + filas.length + ' OT' : 'Agregar compra'}</button>
         <button onClick={onCancel} style={{ background: 'none', border: '1px solid #DFE4EA', padding: '7px 12px', cursor: 'pointer', fontSize: 13 }}>Cancelar</button>
         {aviso && <span style={{ color: C.rojo, fontSize: 13, alignSelf: 'center', fontWeight: 600 }}>{aviso}</span>}
       </div>
@@ -1335,7 +1359,7 @@ function descargarProyectoXlsx(p, facturasProy, params, ppmPct) {
   XLSX.writeFile(wb, 'Proyecto_' + (p.ot || 'OT') + '_' + new Date().toISOString().slice(0, 10) + '.xlsx')
 }
 
-function TarjetaProyecto({ p, onUpdate, onDelete, onAddCompra, onAddCompraEtapa, params, contactos, setContactos, facturasProy = [], ppmPct = 2, enModal = false }) {
+function TarjetaProyecto({ p, onUpdate, onDelete, onAddCompra, onAddCompraEtapa, proyectosTodos = [], onAddCompraProrrateo = null, onQuitarProrrateo = null, params, contactos, setContactos, facturasProy = [], ppmPct = 2, enModal = false }) {
   const facturasOT = facturasDeOT(facturasProy, p)
   const factNetoOT = facturasOT.reduce((a, f) => a + (f.neto || 0), 0)
   const remIvaVenta = Math.round(facturasOT.reduce((a, f) => a + ((f.monto || Math.round((f.neto || 0) * 1.19)) - (f.neto || 0)), 0))
@@ -1614,7 +1638,7 @@ function TarjetaProyecto({ p, onUpdate, onDelete, onAddCompra, onAddCompraEtapa,
                       <td style={{ padding: '5px 8px' }}><select value={c.cc || CC_DEFS[0].id} onChange={ev => updCompra(i, { cc: ev.target.value })} style={{ ...inp, padding: '5px 7px' }}>{ccCodigos(p).map(id => <option key={id} value={id}>{id} · {nombreCC(p, id)}</option>)}</select></td>
                       <td style={{ padding: '5px 8px' }}><input value={c.proveedor} onChange={ev => updCompra(i, { proveedor: ev.target.value })} style={{ ...inp, width: 130, padding: '5px 7px' }} /></td>
                       <td style={{ padding: '5px 8px' }}><input value={c.folio || ''} onChange={ev => updCompra(i, { folio: ev.target.value })} placeholder="N° doc" style={{ ...inp, width: 90, padding: '5px 7px' }} /></td>
-                      <td style={{ padding: '5px 8px' }}><input value={c.detalle || ''} onChange={ev => updCompra(i, { detalle: ev.target.value })} placeholder="Detalle" style={{ ...inp, width: 130, padding: '5px 7px' }} />{c.ocId && <div style={{ fontSize: 10.5, color: SEREIN.blue, marginTop: 3 }}>OC {c.ocNumero || 's/n'} · {c.etapaEtiqueta}</div>}</td>
+                      <td style={{ padding: '5px 8px' }}><input value={c.detalle || ''} onChange={ev => updCompra(i, { detalle: ev.target.value })} placeholder="Detalle" style={{ ...inp, width: 130, padding: '5px 7px' }} />{c.ocId && <div style={{ fontSize: 10.5, color: SEREIN.blue, marginTop: 3 }}>OC {c.ocNumero || 's/n'} · {c.etapaEtiqueta}</div>}{c.prorrateo && <div title={detalleReparto(c.prorrateo.partes)} style={{ display: 'inline-block', fontSize: 10.5, fontWeight: 700, color: '#C2570B', background: '#FDEBDD', borderRadius: 10, padding: '1px 7px', marginTop: 3, cursor: 'help' }}>{etiquetaProrrateo(c)}</div>}</td>
                       <td style={{ padding: '5px 8px' }}><input type="date" value={c.fecha && c.fecha !== '—' ? c.fecha : ''} onChange={ev => updCompra(i, { fecha: ev.target.value || '—' })} style={{ ...inp, width: 140, padding: '5px 7px' }} /></td>
                       <td style={{ padding: '5px 8px', minWidth: 150 }}>
                         <select value={c.formaPago || 'Contado'} onChange={ev => updCompra(i, { formaPago: ev.target.value })} style={{ ...inp, width: '100%', padding: '5px 7px' }}>
@@ -1640,7 +1664,7 @@ function TarjetaProyecto({ p, onUpdate, onDelete, onAddCompra, onAddCompraEtapa,
                         <button onClick={() => updCompra(i, { abonado: bruto })} title={`Marcar pagada por completo (${clp(bruto)})`} style={{ display: 'block', marginTop: 3, fontSize: 10, color: C.teal, background: 'none', border: 'none', cursor: 'pointer', padding: 0, textAlign: 'right', width: '100%' }}>Pagar completo</button>
                       </td>
                       <td style={{ padding: '5px 8px' }}><span style={{ background: COLOR_PAGO_COMPRA[estadoPago], color: '#fff', borderRadius: 10, padding: '2px 8px', fontSize: 10.5, fontWeight: 700, whiteSpace: 'nowrap' }}>{estadoPago}</span></td>
-                      <td style={{ padding: '7px 4px', textAlign: 'right' }}><button onClick={() => window.confirm(`¿Eliminar compra de ${c.proveedor} (${clp(c.monto)})?`) && onUpdate(p.id, { compras: p.compras.filter((_, j) => j !== i) })} style={btnMini}><Trash2 size={14} /></button></td>
+                      <td style={{ padding: '7px 4px', textAlign: 'right' }}><button onClick={() => { if (c.prorrateo && onQuitarProrrateo) { if (window.confirm(`Esta compra de ${c.proveedor} está prorrateada en ${c.prorrateo.partes.length} OT. ¿Eliminar las ${c.prorrateo.partes.length} partes (${clp(c.prorrateo.total)} en total)?`)) onQuitarProrrateo(c.prorrateo.id); return } if (window.confirm(`¿Eliminar compra de ${c.proveedor} (${clp(c.monto)})?`)) onUpdate(p.id, { compras: p.compras.filter((_, j) => j !== i) }) }} style={btnMini}><Trash2 size={14} /></button></td>
                     </tr>
                   )})}
                 </tbody>
@@ -1649,7 +1673,7 @@ function TarjetaProyecto({ p, onUpdate, onDelete, onAddCompra, onAddCompraEtapa,
             </>
             )
           })()}
-          {addCompra && <FormCompra p={p} params={params} contactos={contactos} setContactos={setContactos} onAdd={c => { if (onAddCompra(p.id, c)) setAddCompra(false) }} onCancel={() => setAddCompra(false)} />}
+          {addCompra && <FormCompra p={p} params={params} contactos={contactos} setContactos={setContactos} proyectosTodos={proyectosTodos} onAddProrrateo={onAddCompraProrrateo ? cs => { if (onAddCompraProrrateo(cs)) setAddCompra(false) } : null} onAdd={c => { if (onAddCompra(p.id, c)) setAddCompra(false) }} onCancel={() => setAddCompra(false)} />}
 
           {/* Resumen */}
           <div style={{ marginTop: 16, padding: '10px 14px', background: '#F2F4F7', fontSize: 13, display: 'flex', gap: 20, flexWrap: 'wrap' }}>
@@ -1982,6 +2006,39 @@ export default function ProyectosModule({ proyectos: proyExt, setProyectos: setP
     })()
     return true
   }
+  // Compra prorrateada (2026-12-11): una fila por proyecto, todas en la misma
+  // escritura pull-fresh. `compras[i].prorrateo.partes[i].ot` dice a qué OT va cada una.
+  function agregarCompraProrrateada(compras) {
+    const c0 = compras[0]
+    if (c0 && c0.folio && c0.rut) {
+      const dup = proyectos.some(p => (p.compras || []).some(c => c.folio && c.rut && c.folio.trim() === c0.folio.trim() && c.rut.trim() === c0.rut.trim()))
+      if (dup && !window.confirm(`Ya existe una compra con folio ${c0.folio} y RUT ${c0.rut} en el consolidado. ¿Agregar de todas formas?`)) return false
+    }
+    const sinProyecto = compras.filter(c => !proyectos.some(p => String(p.ot || '').trim() === c.prorrateo.partes[compras.indexOf(c)].ot))
+    if (sinProyecto.length) { window.alert('No encuentro el proyecto de la OT ' + sinProyecto.map(c => c.prorrateo.partes[compras.indexOf(c)].ot).join(', ') + '.'); return false }
+    ;(async () => {
+      try { await pullState() } catch (e) {}
+      let fresco = null
+      try { fresco = JSON.parse(localStorage.getItem('serein_proyectos') || 'null') } catch (e) {}
+      const base = Array.isArray(fresco) ? fresco : proyectos
+      const nuevo = base.map(p => { const mias = compras.filter((c, i) => c.prorrateo.partes[i].ot === String(p.ot || '').trim()); return mias.length ? { ...p, compras: [...(p.compras || []), ...mias] } : p })
+      try { localStorage.setItem('serein_proyectos', JSON.stringify(nuevo)) } catch (e) {}
+      setProyectos(nuevo)
+      pushState()
+    })()
+    return true
+  }
+  // Quita las N partes de un prorrateo en todos los proyectos.
+  async function quitarProrrateo(prId) {
+    try { await pullState() } catch (e) {}
+    let fresco = null
+    try { fresco = JSON.parse(localStorage.getItem('serein_proyectos') || 'null') } catch (e) {}
+    const base = Array.isArray(fresco) ? fresco : proyectos
+    const nuevo = base.map(p => (p.compras || []).some(c => c.prorrateo && c.prorrateo.id === prId) ? { ...p, compras: p.compras.filter(c => !(c.prorrateo && c.prorrateo.id === prId)) } : p)
+    try { localStorage.setItem('serein_proyectos', JSON.stringify(nuevo)) } catch (e) {}
+    setProyectos(nuevo)
+    pushState()
+  }
   // Factura de una etapa de OC a proveedor: agrega la compra Y enlaza la etapa
   // (compraId) en la misma escritura pull-fresh — dos escrituras seguidas
   // (agregarCompra + actualizar) se pisarian entre si.
@@ -2141,7 +2198,7 @@ export default function ProyectosModule({ proyectos: proyExt, setProyectos: setP
                 <div style={{ padding: 12 }}>
                   <FactoringCtx.Provider value={factoringNombres}>
                     <datalist id="serein-factoring-sugeridos">{factoringNombres.map(n => <option key={n} value={n} />)}</datalist>
-                    <TarjetaProyecto p={sp} onUpdate={actualizar} onDelete={id => { eliminar(id); setSel(null) }} onAddCompra={agregarCompra} onAddCompraEtapa={agregarCompraDeEtapa} params={params} contactos={contactos} setContactos={setContactos} facturasProy={facturasProy} ppmPct={ppmPct} enModal />
+                    <TarjetaProyecto p={sp} onUpdate={actualizar} onDelete={id => { eliminar(id); setSel(null) }} onAddCompra={agregarCompra} onAddCompraEtapa={agregarCompraDeEtapa} proyectosTodos={proyectos} onAddCompraProrrateo={agregarCompraProrrateada} onQuitarProrrateo={quitarProrrateo} params={params} contactos={contactos} setContactos={setContactos} facturasProy={facturasProy} ppmPct={ppmPct} enModal />
                   </FactoringCtx.Provider>
                 </div>
               </div>
