@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react'
+import React, { useState, useEffect, useRef, useMemo, createContext, useContext } from 'react'
 import { num } from './numeros.js'
 import { CubicacionesDeOT } from './cubicaciones/CubicacionesModule.jsx'
 import { ChevronDown, ChevronUp, Plus, Trash2, X, Ruler, Paintbrush, FileText, Receipt, ShoppingCart, CircleDollarSign, Download, Camera, Search, RotateCcw, Lock, Unlock, CalendarDays, Save, TrendingUp, Pencil } from 'lucide-react'
@@ -3254,7 +3254,15 @@ function TablaMedidas({ titulo, filas, ncols, onSetCell, onAuto, onAddFila, onDe
 // nada. El link de cada certificado queda clickeable siempre, tildado o no,
 // para bajar uno solo a mano cuando se quiera.
 var CERT_LABELS = [['espCertificado', 'Medidor de espesor'], ['rugCertificado', 'Rugosimetro'], ['termoCertificado', 'Termohigrometro'], ['granallaCertificado', 'Granalla'], ['galgasCertificado', 'Galgas de calibracion'], ['adhCertificado', 'Equipo de adherencia']]
+// Avisos automáticos al cliente (2026-12-10). ProtocolosOT entrega aquí la OT
+// y su onUpdate para que cada protocolo, al cerrarse, sepa a quién avisar y
+// deje constancia, sin pasar props por los tres formularios.
+const AvisosClienteCtx = createContext(null)
+export const correosAvisoDe = ot => [...new Set([ot?.correo, ot?.correoCalidad].map(c => String(c || '').trim().toLowerCase()).filter(c => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c)))]
+export const avisaCliente = ot => !!ot && ot.avisarCliente !== false && correosAvisoDe(ot).length > 0
+
 function ProtoHead({ p, upd, onDel, titulo, equipos, col, onTgl }) {
+  const avisos = useContext(AvisosClienteCtx)
   const ip = { padding: '6px 8px', border: '1px solid #DFE4EA', fontSize: 12.5, boxSizing: 'border-box', width: '100%' }
   const set = (k, v) => upd({ ...p, [k]: v })
   const certsDisponibles = CERT_LABELS.filter(c => equipos && equipos[c[0]])
@@ -3286,17 +3294,30 @@ function ProtoHead({ p, upd, onDel, titulo, equipos, col, onTgl }) {
       if (p.oc && p.oc !== '—') partesNombre.push('OC ' + p.oc)
       if (p.nv && p.nv !== '—') partesNombre.push('NV ' + p.nv)
       const filename = partesNombre.join(' - ') + '.pdf'
-      const { data, error } = await conLimiteTiempo(supabase.functions.invoke('subir-protocolo-drive', { body: { pdfBase64, filename, cliente: p.cliente || 'Sin cliente', nv: p.nv || null } }), 30000, 'La subida a Drive no respondió a tiempo (30s). Revisa tu conexión e intenta de nuevo.')
+      // Aviso al cliente: correos de la OT (encargado + calidad), bienvenida la primera vez.
+      const otAv = avisos && avisos.ot
+      const aviso = avisaCliente(otAv) ? { correos: correosAvisoDe(otAv), bienvenida: !(otAv.avisosCliente && otAv.avisosCliente.bienvenidaEnviada), ot: otAv.numero || '', protocolo: (p.codigo || '') + ' - ' + titulo, tipo: p.tipo, oc: p.oc && p.oc !== '—' ? p.oc : '', encargado: otAv.nombreEncargo || '' } : null
+      const { data, error } = await conLimiteTiempo(supabase.functions.invoke('subir-protocolo-drive', { body: { pdfBase64, filename, cliente: p.cliente || 'Sin cliente', nv: p.nv || null, aviso } }), aviso ? 60000 : 30000, 'La subida a Drive no respondió a tiempo. Revisa tu conexión e intenta de nuevo.')
       if (error) throw error
       if (!data || !data.ok) throw new Error((data && data.error) || 'No se pudo subir a Drive.')
-      setDriveMsg({ ok: true, link: data.webViewLink })
+      const av = data.aviso || null
+      setDriveMsg({ ok: true, link: data.webViewLink, aviso: av })
+      if (av && avisos && avisos.onUpdate) {
+        const prev = (otAv && otAv.avisosCliente) || {}
+        const fila = { fecha: new Date().toISOString(), protocolo: aviso.protocolo, archivo: filename, correos: av.correos, bienvenida: !!av.bienvenida, enviado: !!av.enviado, error: av.error || null }
+        avisos.onUpdate(otAv.id, { avisosCliente: { ...prev, carpetaLink: data.carpetaLink || prev.carpetaLink || null, bienvenidaEnviada: prev.bienvenidaEnviada || (av.enviado && av.bienvenida ? fila.fecha : null), historial: [fila, ...(prev.historial || [])].slice(0, 30) } })
+      }
     } catch (err) { setDriveMsg({ ok: false, texto: 'No se pudo subir a Drive: ' + ((err && err.message) || String(err)) }) }
     setSubiendoDrive(false)
   }
 
   return (<div><div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}><span style={{ fontFamily: SEREIN.fontDisplay, fontWeight: 700, fontSize: 14, textTransform: 'uppercase', cursor: 'pointer', userSelect: 'none' }} onClick={onTgl}>{col ? '▸ ' : '▾ '}{p.codigo} - {titulo}</span><div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}><button onClick={() => descargarProto(p, equipos, certsDisponibles.filter(c => certMarcado(c[0])).map(c => c[0]))} style={{ background: '#101315', color: '#fff', border: 'none', padding: '7px 12px', cursor: 'pointer', fontSize: 12.5 }}>Descargar PDF</button><button onClick={cerrarYSubirDrive} disabled={!chequeoCompleto.completo || subiendoDrive} title={chequeoCompleto.completo ? 'Genera el PDF y lo sube a Drive, en la carpeta del cliente' : 'Falta: ' + chequeoCompleto.faltantes.join(', ')} style={{ background: chequeoCompleto.completo ? C.verde : '#DFE4EA', color: chequeoCompleto.completo ? '#fff' : '#9AA3AD', border: 'none', padding: '7px 12px', cursor: chequeoCompleto.completo && !subiendoDrive ? 'pointer' : 'not-allowed', fontSize: 12.5 }}>{subiendoDrive ? 'Subiendo…' : 'Cerrar y subir a Drive'}</button><button onClick={onDel} style={{ background: 'none', border: '1px solid #DFE4EA', padding: '7px 10px', cursor: 'pointer', fontSize: 12.5, color: '#9AA3AD' }}>Eliminar</button></div></div>
     {driveMsg && (driveMsg.ok
-      ? <div style={{ fontSize: 12.5, fontWeight: 700, color: C.verde, background: '#E6F5EA', border: '1px solid #B7E0C4', borderRadius: 4, padding: '8px 12px', marginBottom: 8 }}>✓ Documento cargado con éxito. <a href={driveMsg.link} target="_blank" rel="noreferrer" style={{ color: C.teal, fontWeight: 700 }}>Ver en Drive</a></div>
+      ? <div style={{ fontSize: 12.5, fontWeight: 700, color: C.verde, background: '#E6F5EA', border: '1px solid #B7E0C4', borderRadius: 4, padding: '8px 12px', marginBottom: 8 }}>✓ Documento cargado con éxito. <a href={driveMsg.link} target="_blank" rel="noreferrer" style={{ color: C.teal, fontWeight: 700 }}>Ver en Drive</a>
+          {driveMsg.aviso && (driveMsg.aviso.enviado
+            ? <div style={{ fontWeight: 500, marginTop: 4 }}>✉ {driveMsg.aviso.bienvenida ? 'Correo de bienvenida' : 'Aviso de nuevo protocolo'} enviado a {driveMsg.aviso.correos.join(', ')} con el PDF adjunto{driveMsg.aviso.compartidos && driveMsg.aviso.compartidos.length ? ' · carpeta compartida como lectura' : ''}.{driveMsg.aviso.error ? <span style={{ color: '#C5453D' }}> {driveMsg.aviso.error}</span> : null}</div>
+            : <div style={{ fontWeight: 500, marginTop: 4, color: '#C5453D' }}>✉ El PDF quedó en Drive pero NO se pudo avisar al cliente: {driveMsg.aviso.error || 'sin detalle'}. Puedes reenviarlo a mano.</div>)}
+          {!driveMsg.aviso && avisos && avisos.ot && !avisaCliente(avisos.ot) && <div style={{ fontWeight: 500, marginTop: 4, color: '#9AA3AD' }}>Sin aviso al cliente: {correosAvisoDe(avisos.ot).length ? 'los avisos están apagados en esta OT' : 'la OT no tiene correo del cliente'}.</div>}</div>
       : <div style={{ fontSize: 11.5, color: '#C5453D', marginBottom: 8 }}>{driveMsg.texto}</div>)}
     {certsDisponibles.length > 0 && (<div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', fontSize: 11.5, marginBottom: 8, padding: '6px 10px', background: '#F6F9F8', border: '1px solid #DFE4EA', borderRadius: 4 }}><span style={{ color: '#9AA3AD' }}>Certificados a incluir:</span>{certsDisponibles.map(c => (<label key={c[0]} style={{ display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}><input type="checkbox" checked={certMarcado(c[0])} onChange={() => toggleCert(c[0])} style={{ cursor: 'pointer' }} /><a href={equipos[c[0]]} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()} style={{ color: '#0E7A8F', fontWeight: 600 }}>{c[1]}</a></label>))}</div>)}{!col && (<><div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px,1fr))', gap: 8 }}><PF label="Codigo"><input style={ip} value={p.codigo} onChange={e => set('codigo', e.target.value)} /></PF><PF label="Orden de Trabajo"><input style={ip} value={p.ot} onChange={e => set('ot', e.target.value)} /></PF><PF label="NV"><input style={ip} value={p.nv} onChange={e => set('nv', e.target.value)} /></PF><PF label="Codigo PGP (gran/pintura)"><input style={ip} value={p.pgpCodigo} onChange={e => set('pgpCodigo', e.target.value)} /></PF><PF label="Cliente"><input style={ip} value={p.cliente} onChange={e => set('cliente', e.target.value)} /></PF><PF label="Proyecto"><input style={ip} value={p.proyecto} onChange={e => set('proyecto', e.target.value)} /></PF><PF label="Fecha"><input type="date" style={ip} value={p.fecha} onChange={e => set('fecha', e.target.value)} /></PF><PF label="Preparado por"><input style={ip} value={p.preparadoPor} onChange={e => set('preparadoPor', e.target.value)} /></PF></div><div style={{ marginTop: 10 }}><div style={{ fontSize: 11, color: '#9AA3AD', marginBottom: 4 }}>Logo del cliente (opcional) — si se carga, reemplaza el logo SEREIN solo en este documento</div><div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>{p.logoCliente ? <img src={p.logoCliente} alt="logo cliente" style={{ height: 40, background: '#fff', border: '1px solid #DFE4EA', borderRadius: 4, padding: 3, objectFit: 'contain' }} /> : <div style={{ height: 40, width: 100, display: 'flex', alignItems: 'center', justifyContent: 'center', border: '1px dashed #DFE4EA', borderRadius: 4, fontSize: 10.5, color: '#9AA3AD' }}>Sin logo</div>}<label style={{ cursor: 'pointer', background: '#101315', color: '#fff', fontSize: 11.5, fontWeight: 600, padding: '6px 11px', borderRadius: 4 }}>Subir logo<input type="file" accept="image/*" style={{ display: 'none' }} onChange={e => { const fl = e.target.files[0]; if (!fl) return; imgToData(fl, d => set('logoCliente', d)); e.target.value = '' }} /></label>{p.logoCliente && <button onClick={() => set('logoCliente', '')} style={{ background: 'transparent', border: '1px solid #DFE4EA', color: '#C5453D', fontSize: 11.5, padding: '6px 10px', borderRadius: 4, cursor: 'pointer' }}>Quitar</button>}</div></div></>)}</div>) }
 // Editar un protocolo con estado local + debounce: antes cada tecla llamaba
@@ -3605,7 +3626,41 @@ function ProtocolosOT({ ot, onUpdate, onUpdateProtocolo, otsAll = [], instrument
   }
   const delP = id => { if (!window.confirm('Eliminar este protocolo?')) return; clearTimeout(timerRef.current); setListaLocal(null); onUpdate(ot.id, { protocolos: lista.filter(x => x.id !== id) }) }
   const protocolosHermanos = listaMostrada.filter(x => x.tipo === 'PGP' || x.tipo === 'PIG')
-  return (<div style={{ marginTop: 14, borderTop: '1px dashed #DFE4EA', paddingTop: 12 }}><div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}><div style={{ fontFamily: SEREIN.fontDisplay, fontWeight: 600, fontSize: 13, textTransform: 'uppercase' }}>Protocolos de calidad ({listaMostrada.length})</div><div style={{ display: 'flex', gap: 8 }}><button onClick={() => gen('PIG')} style={{ background: '#F77716', color: '#fff', border: 'none', padding: '7px 12px', cursor: 'pointer', fontSize: 12.5 }}>+ Generar PIG</button><button onClick={() => gen('PGP')} style={{ background: '#101315', color: '#fff', border: 'none', padding: '7px 12px', cursor: 'pointer', fontSize: 12.5 }}>+ Generar PGP</button><button onClick={() => gen('EA')} style={{ background: '#0E7A8F', color: '#fff', border: 'none', padding: '7px 12px', cursor: 'pointer', fontSize: 12.5 }}>+ Generar Ensayo Adherencia</button></div></div>{listaMostrada.map(p => { const usadasEnOtros = listaMostrada.filter(x => x.id !== p.id).flatMap(x => x.marcas || []); const mEsp = ot.marcasEsperadas || []; return p.tipo === 'PIG' ? <ProtoPIGForm key={p.id} p={p} upd={updP} onDel={() => delP(p.id)} instrumentos={instrumentos} marcasEsperadas={mEsp} usadasEnOtros={usadasEnOtros} /> : p.tipo === 'EA' ? <ProtoEAForm key={p.id} p={p} upd={updP} onDel={() => delP(p.id)} instrumentos={instrumentos} protocolosHermanos={protocolosHermanos.filter(x => x.id !== p.id)} /> : <ProtoPGPForm key={p.id} p={p} upd={updP} onDel={() => delP(p.id)} instrumentos={instrumentos} marcasEsperadas={mEsp} usadasEnOtros={usadasEnOtros} /> })}</div>) }
+  const ctxAvisos = useMemo(() => ({ ot, onUpdate }), [ot, onUpdate])
+  return (<AvisosClienteCtx.Provider value={ctxAvisos}><div style={{ marginTop: 14, borderTop: '1px dashed #DFE4EA', paddingTop: 12 }}><AvisosClienteBox ot={ot} onUpdate={onUpdate} /><div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}><div style={{ fontFamily: SEREIN.fontDisplay, fontWeight: 600, fontSize: 13, textTransform: 'uppercase' }}>Protocolos de calidad ({listaMostrada.length})</div><div style={{ display: 'flex', gap: 8 }}><button onClick={() => gen('PIG')} style={{ background: '#F77716', color: '#fff', border: 'none', padding: '7px 12px', cursor: 'pointer', fontSize: 12.5 }}>+ Generar PIG</button><button onClick={() => gen('PGP')} style={{ background: '#101315', color: '#fff', border: 'none', padding: '7px 12px', cursor: 'pointer', fontSize: 12.5 }}>+ Generar PGP</button><button onClick={() => gen('EA')} style={{ background: '#0E7A8F', color: '#fff', border: 'none', padding: '7px 12px', cursor: 'pointer', fontSize: 12.5 }}>+ Generar Ensayo Adherencia</button></div></div>{listaMostrada.map(p => { const usadasEnOtros = listaMostrada.filter(x => x.id !== p.id).flatMap(x => x.marcas || []); const mEsp = ot.marcasEsperadas || []; return p.tipo === 'PIG' ? <ProtoPIGForm key={p.id} p={p} upd={updP} onDel={() => delP(p.id)} instrumentos={instrumentos} marcasEsperadas={mEsp} usadasEnOtros={usadasEnOtros} /> : p.tipo === 'EA' ? <ProtoEAForm key={p.id} p={p} upd={updP} onDel={() => delP(p.id)} instrumentos={instrumentos} protocolosHermanos={protocolosHermanos.filter(x => x.id !== p.id)} /> : <ProtoPGPForm key={p.id} p={p} upd={updP} onDel={() => delP(p.id)} instrumentos={instrumentos} marcasEsperadas={mEsp} usadasEnOtros={usadasEnOtros} /> })}</div></AvisosClienteCtx.Provider>) }
+
+// Recuadro «Avisos al cliente» sobre los protocolos: a quién se avisa, si
+// está encendido, si ya recibió la bienvenida, la carpeta compartida y los
+// últimos envíos. Los correos viven en la OT (correo del encargado y, aparte,
+// un correo fijo de calidad del cliente) para que sirvan en todos los protocolos.
+export function AvisosClienteBox({ ot, onUpdate }) {
+  const [verTodo, setVerTodo] = useState(false)
+  const correos = correosAvisoDe(ot)
+  const on = ot.avisarCliente !== false
+  const av = ot.avisosCliente || {}
+  const hist = av.historial || []
+  const ip = { padding: '6px 8px', border: '1px solid #DFE4EA', fontSize: 12.5, boxSizing: 'border-box', width: '100%' }
+  const fechaCorta = iso => { try { return new Date(iso).toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short' }) } catch (e) { return iso } }
+  return (<div style={{ border: '1px solid ' + (on && correos.length ? '#B7E0C4' : '#DFE4EA'), borderLeft: '4px solid ' + (on && correos.length ? C.verde : '#9AA3AD'), background: on && correos.length ? '#F6FBF7' : '#FAFAF8', padding: '10px 12px', marginBottom: 12 }}>
+    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+      <div style={{ fontFamily: SEREIN.fontDisplay, fontWeight: 600, fontSize: 12.5, textTransform: 'uppercase' }}>Avisos al cliente {on && correos.length ? <span style={{ color: C.verde }}>· activos</span> : <span style={{ color: '#9AA3AD' }}>· {correos.length ? 'apagados' : 'sin correo'}</span>}</div>
+      <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, cursor: 'pointer' }}><input type="checkbox" checked={on} onChange={e => onUpdate(ot.id, { avisarCliente: e.target.checked })} /> Avisar automáticamente al cerrar cada protocolo</label>
+    </div>
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px,1fr))', gap: 8, marginTop: 8 }}>
+      <div><div style={{ fontSize: 11, color: '#9AA3AD', marginBottom: 2 }}>Correo del encargado (el de la OT)</div><input style={ip} placeholder="nombre@cliente.cl" value={ot.correo || ''} onChange={e => onUpdate(ot.id, { correo: e.target.value })} /></div>
+      <div><div style={{ fontSize: 11, color: '#9AA3AD', marginBottom: 2 }}>Correo fijo de calidad del cliente (opcional)</div><input style={ip} placeholder="calidad@cliente.cl" value={ot.correoCalidad || ''} onChange={e => onUpdate(ot.id, { correoCalidad: e.target.value })} /></div>
+    </div>
+    <div style={{ fontSize: 11.5, color: '#5A636E', marginTop: 8, lineHeight: 1.6 }}>
+      {on && correos.length ? <>Al pulsar <b>Cerrar y subir a Drive</b> el PDF se sube, la carpeta de la NV se comparte como <b>lectura</b> con {correos.join(' y ')} y se les envía el protocolo adjunto{av.bienvenidaEnviada ? <> (bienvenida enviada el {fechaCorta(av.bienvenidaEnviada)}).</> : <> — la primera vez va con el <b>correo de bienvenida</b> que presenta la carpeta.</>}</> : correos.length ? 'Los avisos están apagados: el PDF solo se sube a Drive.' : 'Escribe el correo del cliente para que reciba sus protocolos automáticamente.'}
+      {av.carpetaLink && <> · <a href={av.carpetaLink} target="_blank" rel="noreferrer" style={{ color: C.teal, fontWeight: 600 }}>Carpeta compartida</a></>}
+      {' '}· Siempre con copia a backoffice.
+    </div>
+    {hist.length > 0 && <div style={{ marginTop: 8, borderTop: '1px solid #E6EAEE', paddingTop: 6 }}>
+      {(verTodo ? hist : hist.slice(0, 3)).map((h, i) => <div key={i} style={{ display: 'flex', gap: 8, fontSize: 11.5, padding: '2px 0', flexWrap: 'wrap' }}><span style={{ color: '#9AA3AD', fontFamily: "'JetBrains Mono',monospace" }}>{fechaCorta(h.fecha)}</span><span style={{ color: h.enviado ? C.verde : '#C5453D', fontWeight: 700 }}>{h.enviado ? (h.bienvenida ? 'Bienvenida' : 'Aviso') : 'Falló'}</span><span>{h.protocolo}</span><span style={{ color: '#5A636E' }}>→ {(h.correos || []).join(', ')}</span>{h.error && <span style={{ color: '#C5453D' }}>{h.error}</span>}</div>)}
+      {hist.length > 3 && <button onClick={() => setVerTodo(v => !v)} style={{ background: 'none', border: 'none', color: C.teal, cursor: 'pointer', fontSize: 11.5, padding: 0 }}>{verTodo ? 'Ver menos' : 'Ver los ' + hist.length + ' envíos'}</button>}
+    </div>}
+  </div>)
+}
 
 export default function OTModule({ areasPermitidas = ['Santa Rosa', 'Istria'], ots: otsExt, setOts: setOtsExt, verValores = true, clientes = [], ordenesCompra = [], mo = null, instrumentos = null, pp = null, setPp = null, comprasOp = [] }) {
   const [otsInt, setOtsInt] = useState(OTS_INICIALES)
