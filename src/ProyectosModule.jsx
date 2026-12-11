@@ -38,6 +38,8 @@ import { cuentaDe, guardarCuentaProveedor, TIPOS_CUENTA } from './cuentasProveed
 import { hoyISO } from './vencimientos.js'
 import { TablaReparto } from './ProrrateoEditor.jsx'
 import { validarReparto, partesACompras, etiquetaProrrateo, detalleReparto, conMontos, repartirIguales } from './prorrateo.js'
+import { pendienteDe, repartirPorPendiente, validarPago, abonosDePago, etiquetaPago, detallePago } from './pagoGeneral.js'
+import { repartirIguales as iguales, redondear as redondearPago } from './prorrateo.js'
 // Paleta reskineada a la identidad Serein 2026 — mismas claves, solo cambian los valores hex.
 const C = { azul: SEREIN.ink, teal: '#0E7A8F', ambar: SEREIN.orange, rojo: SEREIN.red, verde: SEREIN.green, carbon: SEREIN.text, gris: SEREIN.textFaint }
 const clp = n => '$' + Math.round(n || 0).toLocaleString('es-CL')
@@ -1199,7 +1201,7 @@ function SeccionOCAvance({ p, onUpdate }) {
 // — el abono queda guardado con el monto NETO (el que realmente entro a la
 // cuenta) para no descuadrar el reparto/saldo de facturas que ya existia,
 // y ademas con montoBruto/perdidaFactoring/factoringId para trazabilidad.
-function AbonosOT({ p, facturasOT, onUpdate, params }) {
+function AbonosOT({ p, facturasOT, onUpdate, params, onQuitarPago = null }) {
   const [add, setAdd] = useState(false)
   const [f, setF] = useState({ monto: '', fecha: '', banco: '', metodo: 'Transferencia', factoringId: '', dias: '30', diasMora: '', manualNombre: '', manualTasa: '', manualTasaMora: '', manualCostoOp: '' })
   const abonos = p.abonos || []
@@ -1243,7 +1245,15 @@ function AbonosOT({ p, facturasOT, onUpdate, params }) {
     }] })
     setF({ monto: '', fecha: '', banco: '', metodo: 'Transferencia', factoringId: '', dias: '30', diasMora: '', manualNombre: '', manualTasa: '', manualTasaMora: '', manualCostoOp: '' }); setAdd(false)
   }
-  const eliminar = id => { if (window.confirm('¿Eliminar este pago?')) onUpdate(p.id, { abonos: abonos.filter(a => a.id !== id) }) }
+  const eliminar = id => {
+    const a = abonos.find(x => x.id === id)
+    if (a && a.pagoGeneral && onQuitarPago) {
+      const n = (a.pagoGeneral.partes || []).length
+      if (window.confirm('Este pago es parte de un pago general de ' + clp(a.pagoGeneral.total) + ' repartido en ' + n + ' OT. ¿Eliminar las ' + n + ' partes?')) onQuitarPago(a.pagoGeneral.id)
+      return
+    }
+    if (window.confirm('¿Eliminar este pago?')) onUpdate(p.id, { abonos: abonos.filter(a => a.id !== id) })
+  }
   return (
     <div style={{ marginBottom: 16, border: '1px solid #DFE4EA', borderRadius: 8, padding: 12, background: '#F2F4F7' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
@@ -1323,7 +1333,7 @@ function AbonosOT({ p, facturasOT, onUpdate, params }) {
           <div style={{ fontSize: 12, color: C.gris }}>Sin pagos registrados todavía — usa "Registrar pago" arriba.</div>
         ) : abonos.map(a => (
           <div key={a.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12, padding: '3px 0', borderBottom: '1px solid #F2F4F7' }}>
-            <span style={{ color: C.gris }}>{a.numero ? 'Factura ' + a.numero + ' · ' : 'Pago · '}{a.fecha}{a.banco ? ' · ' + a.banco : ''}{a.metodo && a.metodo !== 'Transferencia' ? ' · ' + a.metodo : ''}{a.perdidaFactoring > 0 && <span style={{ color: C.rojo }}> · bruto {clp(a.montoBruto)} − pérdida {clp(a.perdidaFactoring)} ({a.factoringNombre})</span>}</span>
+            <span style={{ color: C.gris }}>{a.numero ? 'Factura ' + a.numero + ' · ' : 'Pago · '}{a.fecha}{a.banco ? ' · ' + a.banco : ''}{a.metodo && a.metodo !== 'Transferencia' ? ' · ' + a.metodo : ''}{a.perdidaFactoring > 0 && <span style={{ color: C.rojo }}> · bruto {clp(a.montoBruto)} − pérdida {clp(a.perdidaFactoring)} ({a.factoringNombre})</span>}{a.pagoGeneral && <span title={detallePago(a)} style={{ color: C.teal, cursor: 'help' }}> · {etiquetaPago(a)}</span>}{a.obs ? <span> · {a.obs}</span> : null}</span>
             <span style={{ display: 'flex', alignItems: 'center', gap: 10 }}><b>{clp(a.monto)}</b><button onClick={() => eliminar(a.id)} title="Eliminar pago" style={{ background: 'none', border: 'none', color: C.rojo, cursor: 'pointer', display: 'inline-flex', alignItems: 'center' }}><Trash2 size={13} /></button></span>
           </div>
         ))}
@@ -1359,7 +1369,117 @@ function descargarProyectoXlsx(p, facturasProy, params, ppmPct) {
   XLSX.writeFile(wb, 'Proyecto_' + (p.ot || 'OT') + '_' + new Date().toISOString().slice(0, 10) + '.xlsx')
 }
 
-function TarjetaProyecto({ p, onUpdate, onDelete, onAddCompra, onAddCompraEtapa, proyectosTodos = [], onAddCompraProrrateo = null, onQuitarProrrateo = null, params, contactos, setContactos, facturasProy = [], ppmPct = 2, enModal = false }) {
+// ================= PAGO GENERAL REPARTIDO EN VARIAS OT (2026-12-12) =================
+// Un cliente paga una vez por varias OT: se registra una sola vez aquí y se
+// divide. Cada OT recibe su parte como un abono normal (así «Pagos recibidos»,
+// cobrado y caja siguen calculando igual) con la marca pagoGeneral para
+// mostrarlo y borrarlo junto.
+function FormPagoGeneral({ proyectos, facturasProy, onGuardar, onCancel }) {
+  const clientes = useMemo(() => Array.from(new Set(proyectos.filter(p => !p.cerrado).map(p => String(p.cliente || '').trim()).filter(Boolean))).sort(), [proyectos])
+  const [f, setF] = useState({ cliente: '', monto: '', fecha: hoyISO(), banco: '', metodo: 'Transferencia', obs: '' })
+  const [filas, setFilas] = useState([]) // [{ ot, monto }]
+  const [error, setError] = useState('')
+  const total = redondearPago(num(f.monto))
+  const cand = useMemo(() => {
+    const cli = f.cliente.trim().toLowerCase()
+    return proyectos.filter(p => !p.cerrado && String(p.ot || '').trim() && (!cli || String(p.cliente || '').trim().toLowerCase() === cli))
+      .map(p => ({ p, ot: String(p.ot).trim(), pendiente: pendienteDe(facturasDeOT(facturasProy, p), p.abonos) }))
+  }, [proyectos, facturasProy, f.cliente])
+  const elegida = ot => filas.some(x => x.ot === ot)
+  const reNumerar = (lista, modo) => {
+    if (!lista.length || modo === 'manual') return lista
+    const montos = modo === 'pendiente' ? repartirPorPendiente(total, lista.map(x => (cand.find(c => c.ot === x.ot) || {}).pendiente || 0)) : iguales(total, lista.length)
+    return lista.map((x, i) => ({ ...x, monto: montos[i] }))
+  }
+  const [modo, setModo] = useState('pendiente')
+  const alternar = ot => { const lista = elegida(ot) ? filas.filter(x => x.ot !== ot) : [...filas, { ot, monto: 0 }]; setFilas(reNumerar(lista, modo)); setError('') }
+  useEffect(() => { setFilas(fl => reNumerar(fl, modo)) }, [total, modo]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Al escribir una parte a mano, la ÚLTIMA fila se ajusta sola para cuadrar
+  // con el total (salvo que sea la que se está editando), como en el prorrateo.
+  const cambiarMonto = (ot, v) => {
+    setFilas(fl => {
+      const n = fl.map(x => x.ot === ot ? { ...x, monto: redondearPago(num(v)) } : x)
+      const i = n.findIndex(x => x.ot === ot)
+      if (i >= 0 && i < n.length - 1 && total > 0) { const resto = total - n.slice(0, -1).reduce((a, x) => a + redondearPago(x.monto), 0); if (resto >= 0) n[n.length - 1] = { ...n[n.length - 1], monto: resto } }
+      return n
+    })
+    setModo('manual'); setError('')
+  }
+  const suma = filas.reduce((a, x) => a + redondearPago(x.monto), 0)
+  const guardar = () => {
+    const err = validarPago(total, filas)
+    if (err) { setError(err); return }
+    const base = { fecha: f.fecha || '—', banco: f.banco || '', metodo: f.metodo, ...(f.obs.trim() ? { obs: f.obs.trim() } : {}), ...(f.cliente.trim() ? { cliente: f.cliente.trim() } : {}) }
+    if (onGuardar(abonosDePago(filas, base, total)) !== false) onCancel()
+  }
+  const inpA = { border: '1px solid #DFE4EA', borderRadius: 4, padding: '6px 8px', fontSize: 12.5 }
+  const lbl = { fontSize: 10, color: C.gris }
+  const chip = (txt, on, onClick, key) => <button key={key} type="button" onClick={onClick} style={{ background: on ? C.carbon : '#fff', color: on ? '#fff' : C.carbon, border: '1px solid ' + (on ? C.carbon : '#DFE4EA'), borderRadius: 20, padding: '4px 10px', fontSize: 11.5, cursor: 'pointer' }}>{txt}</button>
+  return (
+    <div onClick={onCancel} style={{ position: 'fixed', inset: 0, background: 'rgba(15,26,46,.55)', zIndex: 70, display: 'flex', alignItems: 'flex-start', justifyContent: 'center', padding: '28px 16px', overflowY: 'auto' }}>
+      <div onClick={e => e.stopPropagation()} style={{ background: '#fff', width: '100%', maxWidth: 820, boxShadow: '0 20px 60px -12px rgba(0,0,0,.4)', borderRadius: 8 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 16px', borderBottom: '1px solid #DFE4EA' }}>
+          <span style={{ fontFamily: SEREIN.fontDisplay, fontWeight: 600, fontSize: 15, textTransform: 'uppercase' }}>Registrar pago y repartirlo en varias OT</span>
+          <button onClick={onCancel} style={{ background: 'none', border: '1px solid #DFE4EA', cursor: 'pointer', padding: '5px 10px', display: 'flex', alignItems: 'center', gap: 5, fontSize: 13 }}><X size={15} /> Cerrar</button>
+        </div>
+        <div style={{ padding: 16 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'flex-end' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}><label style={lbl}>Cliente</label>
+              <input list="serein-clientes-pago" value={f.cliente} onChange={e => { setF({ ...f, cliente: e.target.value }); setFilas([]) }} placeholder="Todos" style={{ ...inpA, width: 200 }} />
+              <datalist id="serein-clientes-pago">{clientes.map(c => <option key={c} value={c} />)}</datalist>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}><label style={lbl}>Monto pagado (con IVA)</label><input value={f.monto} onChange={e => setF({ ...f, monto: e.target.value })} placeholder="Total transferido" style={{ ...inpA, width: 150, textAlign: 'right' }} /></div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}><label style={lbl}>Fecha</label><input type="date" value={f.fecha} onChange={e => setF({ ...f, fecha: e.target.value })} style={{ ...inpA, width: 140 }} /></div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}><label style={lbl}>Banco</label><input list="serein-bancos" value={f.banco} onChange={e => setF({ ...f, banco: e.target.value })} placeholder="Banco..." style={{ ...inpA, width: 130 }} /></div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}><label style={lbl}>Método</label>
+              <select value={f.metodo} onChange={e => setF({ ...f, metodo: e.target.value })} style={{ ...inpA, width: 130 }}><option>Transferencia</option><option>Efectivo</option><option>Cheque</option></select>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 2, flex: 1, minWidth: 160 }}><label style={lbl}>Observación</label><input value={f.obs} onChange={e => setF({ ...f, obs: e.target.value })} placeholder="Ej: transferencia 12/12 cubre 3 OT" style={inpA} /></div>
+          </div>
+
+          <div style={{ marginTop: 14, fontSize: 11, color: C.gris, textTransform: 'uppercase', fontWeight: 600 }}>Marca las OT que cubre este pago</div>
+          {cand.length === 0 ? <div style={{ fontSize: 12.5, color: C.gris, marginTop: 6 }}>No hay OT abiertas{f.cliente ? ' de ' + f.cliente : ''}.</div> : (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+              {cand.map(c => chip(c.ot + (c.p.nombre ? ' · ' + String(c.p.nombre).replace(/^OT \S+ · /, '') : '') + (c.pendiente > 0 ? ' · falta ' + clp(c.pendiente) : ' · al día'), elegida(c.ot), () => alternar(c.ot), c.ot))}
+            </div>
+          )}
+
+          {filas.length > 0 && (<>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginTop: 14 }}>
+              <span style={{ fontSize: 11, color: C.gris }}>Repartir:</span>
+              {chip('Según lo que falta por cobrar', modo === 'pendiente', () => setModo('pendiente'))}
+              {chip('Partes iguales', modo === 'iguales', () => setModo('iguales'))}
+              {modo === 'manual' && chip('A mano', true, () => {})}
+            </div>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, marginTop: 8 }}>
+              <thead><tr style={{ borderBottom: '1px solid #E4E8ED' }}>{['OT / proyecto', 'Falta por cobrar', 'Parte del pago', ''].map((h, i) => <th key={i} style={{ textAlign: i === 0 ? 'left' : 'right', padding: '4px 6px', fontSize: 10.5, color: C.gris, textTransform: 'uppercase' }}>{h}</th>)}</tr></thead>
+              <tbody>
+                {filas.map(x => { const c = cand.find(k => k.ot === x.ot) || { pendiente: 0, p: {} }; return (
+                  <tr key={x.ot} style={{ borderBottom: '1px solid #EEF1F4' }}>
+                    <td style={{ padding: '4px 6px' }}><b>OT {x.ot}</b> <span style={{ color: C.gris }}>{c.p.cliente || ''}</span></td>
+                    <td style={{ padding: '4px 6px', textAlign: 'right', color: c.pendiente > 0 ? '#D9600A' : C.verde }}>{clp(c.pendiente)}</td>
+                    <td style={{ padding: '4px 6px', textAlign: 'right' }}><input data-ot={x.ot} value={x.monto ? x.monto.toLocaleString('es-CL') : ''} onChange={e => cambiarMonto(x.ot, e.target.value)} style={{ ...inpA, width: 130, textAlign: 'right' }} /></td>
+                    <td style={{ padding: '4px 6px', textAlign: 'right' }}><button onClick={() => alternar(x.ot)} title="Quitar" style={{ background: 'none', border: 'none', color: C.rojo, cursor: 'pointer' }}><Trash2 size={13} /></button></td>
+                  </tr>
+                ) })}
+              </tbody>
+              <tfoot><tr><td style={{ padding: '6px', fontWeight: 600 }}>Suma</td><td /><td style={{ padding: '6px', textAlign: 'right', fontWeight: 700, color: suma === total ? C.verde : C.rojo }}>{clp(suma)}{total > 0 && suma !== total ? ' de ' + clp(total) : ''}</td><td /></tr></tfoot>
+            </table>
+          </>)}
+
+          {error && <div style={{ marginTop: 10, fontSize: 12.5, color: C.rojo }}>{error}</div>}
+          <div style={{ display: 'flex', gap: 8, marginTop: 14 }}>
+            <button onClick={guardar} style={{ background: C.verde, color: '#fff', border: 'none', borderRadius: 4, padding: '8px 16px', fontSize: 13, cursor: 'pointer', fontWeight: 600 }}>Guardar pago</button>
+            <button onClick={onCancel} style={{ background: 'none', border: '1px solid #DFE4EA', borderRadius: 4, padding: '8px 12px', fontSize: 13, cursor: 'pointer' }}>Cancelar</button>
+          </div>
+          <div style={{ fontSize: 11, color: C.gris, marginTop: 8 }}>Cada OT recibe su parte como un pago normal y dentro de la OT se reparte a sus facturas de la más antigua a la más nueva. Un pago con factoring se registra dentro de la OT.</div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function TarjetaProyecto({ p, onUpdate, onDelete, onAddCompra, onAddCompraEtapa, proyectosTodos = [], onAddCompraProrrateo = null, onQuitarProrrateo = null, onQuitarPago = null, params, contactos, setContactos, facturasProy = [], ppmPct = 2, enModal = false }) {
   const facturasOT = facturasDeOT(facturasProy, p)
   const factNetoOT = facturasOT.reduce((a, f) => a + (f.neto || 0), 0)
   const remIvaVenta = Math.round(facturasOT.reduce((a, f) => a + ((f.monto || Math.round((f.neto || 0) * 1.19)) - (f.neto || 0)), 0))
@@ -1572,7 +1692,7 @@ function TarjetaProyecto({ p, onUpdate, onDelete, onAddCompra, onAddCompraEtapa,
             )}
           </div>
           <SeccionOCAvance p={p} onUpdate={onUpdate} />
-          <AbonosOT p={p} facturasOT={facturasOT} onUpdate={onUpdate} params={params} />
+          <AbonosOT p={p} facturasOT={facturasOT} onUpdate={onUpdate} params={params} onQuitarPago={onQuitarPago} />
           <datalist id="serein-bancos"><option value="Banco de Chile" /><option value="BancoEstado" /><option value="BCI" /><option value="Santander" /><option value="Scotiabank" /><option value="Itaú" /><option value="BICE" /><option value="Security" /><option value="Banco Falabella" /><option value="Banco Ripley" /><option value="Consorcio" /><option value="Internacional" /><option value="HSBC" /></datalist>
 
           <BloqueOCProveedor p={p} onUpdate={onUpdate} params={params} onAddCompraEtapa={onAddCompraEtapa} contactos={contactos} setContactos={setContactos} />
@@ -1943,6 +2063,7 @@ export default function ProyectosModule({ proyectos: proyExt, setProyectos: setP
   const factoringNombres = useMemo(() => nombresFactoringUsados(proyectos, params), [proyectos, params])
   const facturasProy = (facturas && facturas['Proyectos']) || []
   const [creando, setCreando] = useState(false)
+  const [pagando, setPagando] = useState(false)
   const [vista, setVista] = useState('tarjetas')
   const [sel, setSel] = useState(null)
   const dragId = React.useRef(null)
@@ -2027,6 +2148,33 @@ export default function ProyectosModule({ proyectos: proyExt, setProyectos: setP
       pushState()
     })()
     return true
+  }
+  // Pago general (2026-12-12): un abono por OT, todos en la misma escritura pull-fresh.
+  function agregarPagoGeneral(abonosNuevos) {
+    const faltan = abonosNuevos.filter(a => !proyectos.some(p => String(p.ot || '').trim() === a.pagoGeneral.partes[abonosNuevos.indexOf(a)].ot))
+    if (faltan.length) { window.alert('No encuentro el proyecto de la OT ' + faltan.map(a => a.pagoGeneral.partes[abonosNuevos.indexOf(a)].ot).join(', ') + '.'); return false }
+    ;(async () => {
+      try { await pullState() } catch (e) {}
+      let fresco = null
+      try { fresco = JSON.parse(localStorage.getItem('serein_proyectos') || 'null') } catch (e) {}
+      const base = Array.isArray(fresco) ? fresco : proyectos
+      const nuevo = base.map(p => { const mios = abonosNuevos.filter((a, i) => a.pagoGeneral.partes[i].ot === String(p.ot || '').trim()); return mios.length ? { ...p, abonos: [...(p.abonos || []), ...mios] } : p })
+      try { localStorage.setItem('serein_proyectos', JSON.stringify(nuevo)) } catch (e) {}
+      setProyectos(nuevo)
+      pushState()
+    })()
+    return true
+  }
+  // Quita las N partes de un pago general en todos los proyectos.
+  async function quitarPagoGeneral(pgId) {
+    try { await pullState() } catch (e) {}
+    let fresco = null
+    try { fresco = JSON.parse(localStorage.getItem('serein_proyectos') || 'null') } catch (e) {}
+    const base = Array.isArray(fresco) ? fresco : proyectos
+    const nuevo = base.map(p => (p.abonos || []).some(a => a.pagoGeneral && a.pagoGeneral.id === pgId) ? { ...p, abonos: p.abonos.filter(a => !(a.pagoGeneral && a.pagoGeneral.id === pgId)) } : p)
+    try { localStorage.setItem('serein_proyectos', JSON.stringify(nuevo)) } catch (e) {}
+    setProyectos(nuevo)
+    pushState()
   }
   // Quita las N partes de un prorrateo en todos los proyectos.
   async function quitarProrrateo(prId) {
@@ -2136,11 +2284,13 @@ export default function ProyectosModule({ proyectos: proyExt, setProyectos: setP
         {[['tarjetas', 'Tarjetas', LayoutGrid], ...(verCotizadorProy ? [['cotizarProy', 'Cotización Proyecto', Receipt], ['cotizacionesProy', 'Cotizaciones', Receipt], ['cotizarIntumescente', 'Cotización Intumescente', Flame], ['comprasSII', 'Compras SII', ShoppingCart]] : []), ['controlTaller', 'Control de Taller', Hammer], ['subcontratistas', 'Subcontratistas', UserCheck], ['consolidado', 'Consolidado', Table2], ['cerrados', 'Proyectos cerrados', LayoutGrid], ['facturas', 'Facturas', Receipt], ...(verCotizadorProy ? [['parametros', 'Parámetros Proyectos', Target]] : [])].map(([id, lbl, Icon]) => (
           <button key={id} onClick={() => setVista(id)} style={{ background: vista === id ? '#FDECDD' : '#fff', color: vista === id ? '#C2570B' : '#5A636E', border: '1px solid ' + (vista === id ? '#F7C89E' : '#DFE4EA'), borderRadius: 8, padding: '7px 14px', cursor: 'pointer', fontSize: 12.5, fontFamily: SEREIN.fontBody, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6 }}><Icon size={14} />{lbl}</button>
         ))}
-        {!creando && vista === 'tarjetas' && (
-          <button onClick={() => setCreando(true)} style={{ background: C.azul, color: '#fff', border: 'none', padding: '7px 16px', cursor: 'pointer', fontSize: 12.5, fontFamily: SEREIN.fontDisplay, fontWeight: 600, textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto' }}><Plus size={15} /> Nueva OT</button>
-        )}
+        {!creando && vista === 'tarjetas' && (<>
+          <button onClick={() => setPagando(true)} title="Un pago del cliente que cubre varias OT: se registra una vez y se divide" style={{ background: '#fff', color: C.verde, border: '1px solid ' + C.verde, padding: '7px 14px', cursor: 'pointer', fontSize: 12.5, fontFamily: SEREIN.fontDisplay, fontWeight: 600, textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto' }}><Receipt size={14} /> Registrar pago</button>
+          <button onClick={() => setCreando(true)} style={{ background: C.azul, color: '#fff', border: 'none', padding: '7px 16px', cursor: 'pointer', fontSize: 12.5, fontFamily: SEREIN.fontDisplay, fontWeight: 600, textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: 6 }}><Plus size={15} /> Nueva OT</button>
+        </>)}
       </div>
 
+      {pagando && <FormPagoGeneral proyectos={proyectos} facturasProy={facturasProy} onGuardar={agregarPagoGeneral} onCancel={() => setPagando(false)} />}
       {creando && <FormProyecto onAdd={p => {
         setCreando(false)
         // Pattern B en segundo plano (crear proyecto nuevo no es urgente
@@ -2198,7 +2348,7 @@ export default function ProyectosModule({ proyectos: proyExt, setProyectos: setP
                 <div style={{ padding: 12 }}>
                   <FactoringCtx.Provider value={factoringNombres}>
                     <datalist id="serein-factoring-sugeridos">{factoringNombres.map(n => <option key={n} value={n} />)}</datalist>
-                    <TarjetaProyecto p={sp} onUpdate={actualizar} onDelete={id => { eliminar(id); setSel(null) }} onAddCompra={agregarCompra} onAddCompraEtapa={agregarCompraDeEtapa} proyectosTodos={proyectos} onAddCompraProrrateo={agregarCompraProrrateada} onQuitarProrrateo={quitarProrrateo} params={params} contactos={contactos} setContactos={setContactos} facturasProy={facturasProy} ppmPct={ppmPct} enModal />
+                    <TarjetaProyecto p={sp} onUpdate={actualizar} onDelete={id => { eliminar(id); setSel(null) }} onAddCompra={agregarCompra} onAddCompraEtapa={agregarCompraDeEtapa} proyectosTodos={proyectos} onAddCompraProrrateo={agregarCompraProrrateada} onQuitarProrrateo={quitarProrrateo} onQuitarPago={quitarPagoGeneral} params={params} contactos={contactos} setContactos={setContactos} facturasProy={facturasProy} ppmPct={ppmPct} enModal />
                   </FactoringCtx.Provider>
                 </div>
               </div>
