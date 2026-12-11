@@ -43,8 +43,14 @@ export async function cargarOT(id) {
     sel(av().from('registros').select('*').eq('ot_id', id).order('fecha', { ascending: false }).limit(200)),
     sel(av().from('propuestas').select('*').eq('ot_id', id).eq('estado', 'pend').order('creado_en', { ascending: false }).limit(200)).catch(() => []),
   ])
-  const invitaciones = await sel(av().from('invitaciones').select('*').eq('ot_id', id).order('creado_en', { ascending: false })).catch(() => [])
-  return { ot: ots[0] || null, procesos, partidas, libro, aprobaciones, partes, documentos, alertas, miembros, liberaciones, edp, registros, propuestas, invitaciones }
+  const [invitaciones, respuestas, serie, importaciones] = await Promise.all([
+    sel(av().from('invitaciones').select('*').eq('ot_id', id).order('creado_en', { ascending: false })).catch(() => []),
+    // Historial de respuestas del cliente (R9 · pestaña Aprobaciones): quién, cuándo y comentario.
+    sel(av().from('aprobacion_respuestas').select('*, aprobaciones!inner(evento_id, libro_obra!inner(ot_id))').eq('aprobaciones.libro_obra.ot_id', id).order('creado_en', { ascending: false })).catch(() => []),
+    serieAvance(id).catch(() => []),
+    sel(av().from('importaciones').select('*').eq('ot_id', id).order('creado_en', { ascending: false }).limit(30)).catch(() => []),
+  ])
+  return { ot: ots[0] || null, procesos, partidas, libro, aprobaciones, partes, documentos, alertas, miembros, liberaciones, edp, registros, propuestas, invitaciones, respuestas, serie, importaciones }
 }
 
 export async function crearOT(datos) {
@@ -162,4 +168,32 @@ export async function crearCarpetaDrive(ot_id) {
   if (error) throw new Error(error.message || String(error))
   if (!data || data.ok === false) throw new Error((data && data.error) || 'La función no respondió')
   return data
+}
+
+/* ---------- Revisión 3 (2026-12-10) ---------- */
+// Serie agregada (fecha, % global) para la curva real: la calcula la base con
+// los partes, también para el cliente, que no puede leer partes_diarios.
+export async function serieAvance(ot_id) {
+  const { data, error } = await av().rpc('serie_avance', { p_ot: ot_id })
+  if (error) throw error
+  return Array.isArray(data) ? data : []
+}
+// R12 · importación de avance por archivo
+export const crearImportacion = fila => ins('importaciones', fila)
+export const crearRegistro = fila => ins('registros', fila)
+export const actualizarImportacion = (id, cambios) => upd('importaciones', id, cambios)
+export async function deshacerImportacion(p_id) { const { data, error } = await av().rpc('deshacer_importacion', { p_id }); if (error) throw error; return data }
+const BUCKET_PARTES = 'avance-partes'
+// Foto de respaldo de un parte (interna): <ot_id>/<importacion_id>/<nombre>
+export async function subirFotoParte(ot_id, importacion_id, archivo) {
+  const nombre = String(archivo.name || 'foto.jpg').replace(/[^\w.\-]+/g, '_')
+  const ruta = ot_id + '/' + importacion_id + '/' + nombre
+  const { error } = await supabase.storage.from(BUCKET_PARTES).upload(ruta, archivo, { upsert: true, contentType: archivo.type || 'image/jpeg' })
+  if (error) throw error
+  return ruta
+}
+export async function urlFotoParte(ruta) {
+  const { data, error } = await supabase.storage.from(BUCKET_PARTES).createSignedUrl(ruta, 3600)
+  if (error) throw error
+  return data?.signedUrl || null
 }

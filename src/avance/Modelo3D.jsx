@@ -34,7 +34,7 @@ const materialDe = (proc) => {
   return { col, mat: new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: proc ? .45 : .05, transparent: true, opacity: proc ? .92 : .35, metalness: .3, roughness: .5, side: THREE.DoubleSide }) }
 }
 
-export default function Modelo3D({ datos, res, geometria, onGuardarGeometria, onCambio, puedeEditar = true }) {
+export default function Modelo3D({ datos, res, geometria, onGuardarGeometria, onCambio, puedeEditar = true, alto = 520 }) {
   const caja = useRef(null)
   const [hover, setHover] = useState(null)
   const [filtro, setFiltro] = useState(null)
@@ -73,7 +73,7 @@ export default function Modelo3D({ datos, res, geometria, onGuardarGeometria, on
     const el = caja.current; if (!el) return
     const usarIFC = fuente === 'ifc' && ifc
     if (fuente === 'ifc' && !ifc) return
-    const W = el.clientWidth, H = el.clientHeight || 520
+    const W = el.clientWidth, H = el.clientHeight || alto
     const ren = new THREE.WebGLRenderer({ antialias: true, alpha: true }); ren.setPixelRatio(Math.min(2, devicePixelRatio)); ren.setSize(W, H); el.appendChild(ren.domElement)
     const sc = new THREE.Scene(); sc.background = new THREE.Color(0x0B0B0A); sc.fog = new THREE.Fog(0x0b0b0a, 160, 420)
     const cam = new THREE.PerspectiveCamera(38, W / H, .5, 3000)
@@ -136,7 +136,7 @@ export default function Modelo3D({ datos, res, geometria, onGuardarGeometria, on
     }
     cam.position.set(centro.x - radio * 1.1, centro.y + radio * .9, centro.z + radio * 1.4); cam.lookAt(centro)
     const ctl = new OrbitControls(cam, ren.domElement); ctl.target.copy(centro); ctl.enableDamping = true; ctl.maxPolarAngle = Math.PI / 2.05; ctl.autoRotate = true; ctl.autoRotateSpeed = .5
-    ren.domElement.addEventListener('pointerdown', () => { ctl.autoRotate = false })
+    ren.domElement.style.touchAction = 'none'; ren.domElement.addEventListener('pointerdown', () => { ctl.autoRotate = false })
     const ray = new THREE.Raycaster(), mp = new THREE.Vector2()
     const onMove = e => { const r = ren.domElement.getBoundingClientRect(); mp.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1); ray.setFromCamera(mp, cam); const hit = ray.intersectObjects(items, false)[0]; setHover(hit ? { ...hit.object.userData, x: e.clientX - r.left, y: e.clientY - r.top } : null) }
     ren.domElement.addEventListener('pointermove', onMove); ren.domElement.addEventListener('pointerleave', () => setHover(null))
@@ -186,7 +186,7 @@ export default function Modelo3D({ datos, res, geometria, onGuardarGeometria, on
           </div>
         )}
         <div style={{ position: 'relative' }}>
-          <div ref={caja} style={{ height: 520, width: '100%' }} />
+          <div ref={caja} style={{ height: alto, width: '100%', touchAction: 'none' }} />
           {fuente === 'ifc' && !ifc && (
             <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: S.bg, color: estadoIFC.startsWith('error') ? S.red : S.textSoft, fontSize: 12, padding: 20, textAlign: 'center', fontFamily: S.fontMono }}>{estadoIFC.startsWith('error') ? 'No se pudo leer el IFC. ' + estadoIFC.slice(7) : estadoIFC === 'cargando' ? 'Descargando el modelo IFC…' : estadoIFC || 'Preparando…'}</div>
           )}
@@ -195,10 +195,12 @@ export default function Modelo3D({ datos, res, geometria, onGuardarGeometria, on
             <button onClick={() => setFiltro(null)} style={{ border: '1px solid ' + (!filtro ? S.orange : S.line), background: !filtro ? S.orangeSoft : '#141210DD', color: !filtro ? S.orange : S.textSoft, padding: '3px 10px', fontSize: 10.5, cursor: 'pointer', fontFamily: S.fontMono }}>ALL</button>
             {procesosConColor.map(p => <button key={p.codigo} onClick={() => setFiltro(f => f === p.codigo ? null : p.codigo)} style={{ border: '1px solid ' + (filtro === p.codigo ? S.orange : S.line), background: filtro === p.codigo ? S.orangeSoft : '#141210DD', color: filtro === p.codigo ? S.text : S.textSoft, padding: '3px 10px', fontSize: 10.5, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6, fontFamily: S.fontMono }}><i style={{ width: 10, height: 10, background: COLOR_PROC[p.codigo], boxShadow: '0 0 6px ' + COLOR_PROC[p.codigo] }} />{p.codigo} {fmtPct(p.avance)}</button>)}
           </div>
-          <div style={{ position: 'absolute', right: 12, top: 12, fontSize: 10.5, color: S.textSoft, fontFamily: S.fontMono, letterSpacing: '.04em' }}>VISTA <b style={{ color: S.orange }}>ISO</b> · ARRASTRA PARA ROTAR · RUEDA PARA ZOOM</div>
+          <div style={{ position: 'absolute', right: 12, top: 12, fontSize: 10.5, color: S.textSoft, fontFamily: S.fontMono, letterSpacing: '.04em', textAlign: 'right' }}>VISTA <b style={{ color: S.orange }}>ISO</b> · ARRASTRA O DESLIZA PARA ROTAR · RUEDA O PELLIZCA PARA ZOOM</div>
         </div>
       </Card>
-      <Nota>{fuente === 'ifc'
+      <Nota>{!puedeEditar
+        ? (fuente === 'ifc' ? 'Modelo real de la obra (IFC). ' : 'Modelo preliminar de la obra. ') + 'Cada pieza toma el color del último proceso que alcanzó. Avance distribuido por frente, no pieza a pieza. Toca un proceso de la leyenda para aislarlo.'
+        : fuente === 'ifc'
         ? 'Modelo real leído del IFC. Avance distribuido por frente, no pieza a pieza: cada pieza toma el color del último proceso que alcanzó su posición a lo largo del frente de la obra, hasta que los partes se carguen por marca o zona. Puedes reemplazarlo cuando Tekla emita una revisión nueva.'
         : 'Modelo preliminar: la geometría la defines tú (botón «Geometría»); el color de cada pieza sigue el avance real de los procesos. Sube el IFC exportado de Tekla («Subir IFC») y cada pieza real tomará el lugar de estas.'}</Nota>
     </div>

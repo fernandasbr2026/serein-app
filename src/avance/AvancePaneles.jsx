@@ -1,10 +1,13 @@
 // Módulo Avance de Obra · paneles internos: Procesos y liberaciones, EDP,
 // Libro de obra, Documentos, Registros y Carga de avance. Cada uno recibe
 // `datos` (filas de la base), `res` (resumenOT) y `recargar`.
-import React, { useState, useMemo, useEffect } from 'react'
+import React, { useState, useMemo, useEffect, lazy, Suspense } from 'react'
 import * as api from './api.js'
 import { S, Card, Eyebrow, Pill, Btn, inp, Campo, Nota, Aviso, Switch, Luz, ESTADO_LIB, Estanque, Barras, colorProceso, COLOR_PARTIDA, COLOR_PARTIDA_SUAVE } from './ui.jsx'
 import { fmtPct, fmtCLP, fmtMM, fmtFecha, hoyISO, planProceso, secuenciaEDP, proyeccionEDP, TIPOS_EVENTO, PARTIDAS_NOMBRE, PARTIDAS, dias } from './calc.js'
+import { Upload, Download, Camera } from 'lucide-react'
+const ImportarAvance = lazy(() => import('./ImportarAvance.jsx'))
+const ESTADO_APROB = { pend: ['Esperando al cliente', 'naranja'], ok: ['Aprobado', 'verde'], com: ['Aprobado con comentarios', 'ambar'], rej: ['Rechazado', 'rojo'], resp: ['Respondido', 'gris'] }
 
 const num = v => { const n = Number(String(v ?? '').replace(/\./g, '').replace(',', '.')); return Number.isFinite(n) ? n : 0 }
 const useGuardar = recargar => {
@@ -56,6 +59,8 @@ export function PanelProcesos({ datos, res, recargar }) {
         </div>
       </Card>
 
+      <AprobacionesInternas datos={datos} hoy={hoy} />
+
       <Card title="Duración, peso y visibilidad" right="el avance sale solo de los partes cargados; aquí no se edita" pad={false}>
         <div style={{ overflowX: 'auto' }}>
         <table style={{ width: '100%', minWidth: 1180, borderCollapse: 'collapse', fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
@@ -85,6 +90,30 @@ export function PanelProcesos({ datos, res, recargar }) {
         </div>
       </Card>
     </div>
+  )
+}
+
+// R9: en la vista interna, la misma lista de aprobaciones que ve el cliente,
+// con su estado, para ver de un vistazo qué respondió y qué sigue pendiente.
+export function AprobacionesInternas({ datos, hoy }) {
+  const lista = [...(datos.aprobaciones || [])].sort((a, b) => (a.estado === 'pend' ? 0 : 1) - (b.estado === 'pend' ? 0 : 1) || String(b.libro_obra?.fecha || '').localeCompare(String(a.libro_obra?.fecha || '')))
+  const pend = lista.filter(a => a.estado === 'pend').length
+  const respDe = id => (datos.respuestas || []).filter(r => r.aprobacion_id === id)[0]
+  const quien = uid => { const m = (datos.miembros || []).find(x => x.user_id === uid); return m ? (m.nombre || m.usuario) : 'cliente' }
+  return (
+    <Card title={<>Aprobaciones del cliente {pend > 0 && <span style={{ background: S.orange, color: S.onOrange, padding: '0 8px', fontSize: 11, marginLeft: 6, fontFamily: S.fontMono, boxShadow: '0 0 10px ' + S.orange }}>{pend}</span>}</>} right="lo mismo que ve el cliente en su pestaña Aprobaciones" pad={false}>
+      {lista.length === 0 && <Nota style={{ padding: 12 }}>Ninguna solicitud al cliente todavía. Se crean desde Libro de obra con «Pedir respuesta al cliente».</Nota>}
+      {lista.map(a => { const [t, tono] = ESTADO_APROB[a.estado] || ESTADO_APROB.resp; const vencida = a.estado === 'pend' && a.vence && a.vence < hoy; const r = respDe(a.id); return (
+        <div key={a.id} style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 10, padding: '8px 14px', borderBottom: '1px solid ' + S.lineSoft, fontSize: 12.5, background: a.libro_obra?.interno ? S.panel2 : 'transparent' }}>
+          <div style={{ minWidth: 0 }}>
+            <div><b>{a.libro_obra?.titulo || a.clase}</b> <span style={{ color: S.textSoft }}>· {a.clase}</span>{a.libro_obra?.interno && <Pill tono="gris" style={{ marginLeft: 6 }}>interno · el cliente no lo ve</Pill>}</div>
+            <div style={{ fontSize: 11, color: vencida ? S.red : S.textFaint, fontFamily: S.fontMono, marginTop: 2 }}>{a.libro_obra?.fecha ? 'enviado ' + fmtFecha(a.libro_obra.fecha) : ''}{a.vence ? ' · ' + (vencida ? 'VENCIDA el ' + fmtFecha(a.vence) + ' · ' + dias(a.vence, hoy) + ' días de atraso del cliente' : 'responder hasta ' + fmtFecha(a.vence)) : ' · sin plazo'}{r ? ' · respondió ' + quien(r.user_id) + ' el ' + new Date(r.creado_en).toLocaleDateString('es-CL') : ''}</div>
+            {r?.comentario && <div style={{ color: S.textSoft, marginTop: 2, fontStyle: 'italic' }}>«{r.comentario}»</div>}
+          </div>
+          <Pill tono={vencida ? 'rojo' : tono} style={{ alignSelf: 'start' }}>{vencida ? 'Vencida · sin respuesta' : t}</Pill>
+        </div>
+      ) })}
+    </Card>
   )
 }
 
@@ -275,7 +304,11 @@ export function PanelRegistros({ datos }) {
 /* ---------------- 07 · Carga de avance ---------------- */
 export function PanelCarga({ datos, res, recargar, userId }) {
   const [msg, run] = useGuardar(recargar)
+  const [importar, setImportar] = useState(false)
   const [f, setF] = useState({ proceso_id: '', fecha: hoyISO(), cantidad: '', zona: '', detalle: '', responsable: '', n_parte: '' })
+  const verFoto = async ruta => { try { const u = await api.urlFotoParte(ruta); if (u) window.open(u, '_blank', 'noopener') } catch (e) { alert('No se pudo abrir la foto: ' + api.errorLegible(e)) } }
+  const deshacer = imp => { if (window.confirm('¿Deshacer la importación «' + imp.archivo + '» (' + imp.filas_ok + ' partes)? El avance de cada proceso se descuenta y queda registrado.')) run(() => api.deshacerImportacion(imp.id), 'Importación deshecha: los partes se quitaron y el avance se descontó') }
+  const importaciones = datos.importaciones || []
   const set = k => e => setF(s => ({ ...s, [k]: e.target.value }))
   const p = datos.procesos.find(x => x.id === f.proceso_id)
   const rp = p && res.procesos.find(x => x.codigo === p.codigo)
@@ -291,6 +324,26 @@ export function PanelCarga({ datos, res, recargar, userId }) {
   return (
     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.3fr', gap: 14, alignItems: 'start' }}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <Card title="Importar avance desde archivo" right="desde la foto del listado de taller (F01–F04)">
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <Btn tipo="p" onClick={() => setImportar(true)}><Upload size={13} /> Importar avance</Btn>
+            <Btn tipo="s" onClick={async () => { const { plantillaCSV, nombreArchivoAvance } = await import('./importar.js'); const { descargarTexto } = await import('./ImportarAvance.jsx'); descargarTexto(nombreArchivoAvance(datos.ot.codigo), plantillaCSV(datos.ot.codigo, datos.procesos)) }}><Download size={12} /> Descargar plantilla</Btn>
+          </div>
+          <Nota style={{ marginTop: 8 }}>CSV con «;», una fila por parte: ot, n_parte, fecha, proceso, cantidad, unidad, zona, eje, marca, responsable, formato, observacion, foto. Vista previa antes de cargar; las rechazadas se descargan para corregirlas; la importación completa se puede deshacer.</Nota>
+          {importaciones.length > 0 && (
+            <div style={{ marginTop: 10, borderTop: '1px solid ' + S.lineSoft }}>
+              {importaciones.slice(0, 6).map(imp => (
+                <div key={imp.id} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '6px 0', borderBottom: '1px solid ' + S.lineSoft, fontSize: 12, flexWrap: 'wrap', opacity: imp.deshecha_en ? .55 : 1 }}>
+                  <span style={{ fontFamily: S.fontMono, color: S.textFaint }}>{new Date(imp.creado_en).toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short' })}</span>
+                  <b style={{ flex: 1, minWidth: 140, wordBreak: 'break-all' }}>{imp.archivo}</b>
+                  <Pill tono="verde">{imp.filas_ok} cargadas</Pill>
+                  {imp.filas_rechazadas > 0 && <Pill tono="rojo" title="Descargar las rechazadas" style={{ cursor: 'pointer' }} onClick={async () => { const { aCSV, COLUMNAS } = await import('./importar.js'); const { descargarTexto } = await import('./ImportarAvance.jsx'); descargarTexto('rechazadas_' + imp.archivo, aCSV((imp.rechazadas || []).map(r => ({ ...(r.datos || {}), motivo: r.motivo })), [...COLUMNAS, 'motivo'])) }}>{imp.filas_rechazadas} rechazadas ↓</Pill>}
+                  {imp.deshecha_en ? <Pill tono="gris">deshecha {new Date(imp.deshecha_en).toLocaleDateString('es-CL')}</Pill> : <Btn tipo="s" style={{ color: S.red }} onClick={() => deshacer(imp)}>Deshacer</Btn>}
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
         <Card title="Ingresar parte" right={<Msg m={msg} />}>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
             <Campo label="Proceso" style={{ gridColumn: '1 / -1' }}><select value={f.proceso_id} onChange={set('proceso_id')} style={inp}><option value="">Elegir…</option>{datos.procesos.map(x => <option key={x.id} value={x.id}>{x.codigo} · {x.nombre} ({x.unidad})</option>)}</select></Campo>
@@ -319,11 +372,12 @@ export function PanelCarga({ datos, res, recargar, userId }) {
         {(datos.partes || []).map((pt, i) => { const pr = datos.procesos.find(x => x.id === pt.proceso_id); return (
           <div key={pt.id} className="av-fila" style={{ display: 'grid', gridTemplateColumns: '78px 48px 1fr auto auto', gap: 10, padding: '7px 14px', borderBottom: '1px solid ' + S.lineSoft, fontSize: 12.5, alignItems: 'center', animationDelay: (Math.min(i, 15) * 35) + 'ms' }}>
             <span>{fmtFecha(pt.fecha)}</span><b style={{ color: pr ? colorProceso(pr) : S.text, fontFamily: S.fontDisplay }}>{pr?.codigo}</b>
-            <span><b>{Number(pt.cantidad).toLocaleString('es-CL')} {pr?.unidad}</b>{pt.zona && ' · ' + pt.zona}{pt.detalle && <span style={{ color: S.textSoft }}> · {pt.detalle}</span>}</span>
-            <span style={{ color: S.textFaint, fontSize: 11 }}>{[pt.responsable, pt.n_parte].filter(Boolean).join(' · ')}</span>
+            <span><b>{Number(pt.cantidad).toLocaleString('es-CL')} {pr?.unidad}</b>{pt.zona && ' · ' + pt.zona}{pt.eje && ' · eje ' + pt.eje}{pt.marca && <span style={{ color: S.orange }}> · {pt.marca}</span>}{pt.detalle && <span style={{ color: S.textSoft }}> · {pt.detalle}</span>}{(pt.fotos || []).length > 0 && <span style={{ marginLeft: 6, display: 'inline-flex', gap: 4 }}>{pt.fotos.map(ru => <button key={ru} onClick={() => verFoto(ru)} title={ru.split('/').pop()} style={{ background: 'none', border: '1px solid ' + S.line, color: S.textSoft, cursor: 'pointer', padding: '0 5px', display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: 10.5 }}><Camera size={11} /></button>)}</span>}{pt.importacion_id && <Pill tono="azul" style={{ marginLeft: 6 }}>importado</Pill>}</span>
+            <span style={{ color: S.textFaint, fontSize: 11 }}>{[pt.responsable, pt.n_parte, pt.formato].filter(Boolean).join(' · ')}</span>
             <Btn tipo="s" title="Quita el parte: el avance del proceso se descuenta y queda registrado quién lo eliminó y el valor anterior" style={{ color: S.red }} onClick={() => { if (window.confirm('¿Eliminar este parte de ' + Number(pt.cantidad).toLocaleString('es-CL') + ' ' + (pr?.unidad || '') + ' del ' + fmtFecha(pt.fecha) + '? El avance de ' + (pr?.codigo || '') + ' se descuenta y queda registrado.')) run(() => api.eliminarParte(pt.id), 'Parte eliminado: el avance se descontó y quedó registrado') }}>Eliminar</Btn>
           </div>) })}
       </Card>
+      {importar && <Suspense fallback={null}><ImportarAvance datos={datos} userId={userId} onCerrar={() => setImportar(false)} onListo={recargar} /></Suspense>}
     </div>
   )
 }

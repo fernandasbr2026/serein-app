@@ -235,6 +235,32 @@ export function avancePorZona(partes, procesos) {
   return Object.values(m).map(z => ({ zona: z.zona, ultimo: z.ultimo, procesos: Object.values(z.procesos).sort((a, b) => a.orden - b.orden) })).sort((a, b) => (b.ultimo || '').localeCompare(a.ultimo || ''))
 }
 
+/* 7e. Kg por hito y puntos de la curva (tablero del cliente, R9) ---------- */
+// Fabricados = soldadura (la pieza existe), despachados = con pintura
+// anticorrosiva terminada (PIN: sale de planta hacia obra), montados = MON.
+// Todo sobre los kg de contrato; sin inventar un proceso de despacho.
+export function kgPorHito(res, ot) {
+  const kg = Number(ot?.kg_contrato || 0)
+  const av = c => { const p = (res?.procesos || []).find(x => x.codigo === c); return p ? Number(p.avance) || 0 : 0 }
+  return { total: kg, fabricados: kg * av('SOL'), despachados: kg * av('PIN'), montados: kg * av('MON') }
+}
+// Puntos para <Curva>: programa en 20 cortes del plazo vigente y real desde
+// la serie agregada de partes (avance.serie_avance) rematada con el avance de
+// hoy, que es la cifra del tablero. Interna y cliente usan esta misma función.
+export function puntosCurva(res, serie = [], hoy = res?.hoy) {
+  if (!res?.plazo) return []
+  const ini = res.plazo.inicio, fin = res.plazo.termino, total = Math.max(1, dias(ini, fin))
+  const x = f => Math.max(0, Math.min(1, dias(ini, f) / total))
+  const pts = []
+  for (let i = 0; i <= 20; i++) { const f = sumarDias(ini, Math.round((total * i) / 20)); pts.push({ x: i / 20, plan: planGlobal(res.procesos, f, res.plazo.desplazamiento), real: null }) }
+  pts.push({ x: 0, plan: null, real: 0 })
+  for (const s of serie || []) if (s && s.fecha && s.fecha <= hoy) pts.push({ x: x(s.fecha), plan: null, real: Math.max(0, Math.min(1, Number(s.real) || 0)) })
+  pts.push({ x: x(hoy), plan: null, real: res.real })
+  return pts.sort((a, b) => a.x - b.x || (a.real == null ? -1 : 1))
+}
+// Estado de un proceso para la cadena del cliente (R9).
+export const estadoProceso = av => (av >= 0.9999 ? 'terminado' : av > 0 ? 'en curso' : 'por iniciar')
+
 /* 8. Plantilla de procesos para una OT nueva ------------------------------ */
 // Diez procesos en orden; duraciones y pesos EDP del paquete (estimados por
 // Gerencia; se editan por OT). Las fechas del programa son días desde el
