@@ -12,7 +12,7 @@
 import React, { useState, useEffect, useMemo, useCallback, lazy, Suspense } from 'react'
 import { Bell, Plus, RefreshCw, Eye, Columns2, PanelLeft, Upload, MessageSquare, Share2, ArrowLeft, Search, FileText, Copy, Mail, Link2 } from 'lucide-react'
 import * as api from './api.js'
-import { resumenOT, fmtPct, fmtCLP, fmtMM, fmtFecha, hoyISO, sumarDias, dias, planGlobal, avancePorZona, PLANTILLA_PROCESOS, PARTIDAS, PARTIDAS_NOMBRE } from './calc.js'
+import { resumenOT, fmtPct, fmtCLP, fmtMM, fmtFecha, hoyISO, sumarDias, dias, avancePorZona, puntosCurva, PLANTILLA_PROCESOS, PARTIDAS, PARTIDAS_NOMBRE } from './calc.js'
 import { S, Card, Eyebrow, Pill, Btn, inp, Campo, Nota, Aviso, Switch, Luz, Estanque, Barras, Dona, Curva, Kpi, TabsNum, colorProceso, COLOR_PARTIDA, EstilosMaqueta, useFuentesMaqueta } from './ui.jsx'
 import VistaCliente from './VistaCliente.jsx'
 import { PanelProcesos, PanelEDP, PanelLibro, PanelDocumentos, PanelRegistros, PanelCarga, PanelPropuestas } from './AvancePaneles.jsx'
@@ -259,16 +259,8 @@ function PanelComando({ datos, res, recargar, irA }) {
   const [enviandoCorreo, setEnviandoCorreo] = useState(false)
   const [msgCorreo, setMsgCorreo] = useState('')
   const libDe = (pid, tipo) => (datos.liberaciones || []).find(l => l.proceso_id === pid && l.tipo === tipo)
-  // Curva: plan desde el inicio vigente hasta el término; real = puntos acumulados por fecha de parte (aproximación con el avance actual al último parte).
-  const curva = useMemo(() => {
-    if (!res.plazo) return []
-    const ini = res.plazo.inicio, fin = res.plazo.termino, total = Math.max(1, dias(ini, fin))
-    const pts = []
-    for (let i = 0; i <= 20; i++) { const f = sumarDias(ini, Math.round((total * i) / 20)); pts.push({ x: i / 20, plan: planGlobal(res.procesos, f, res.plazo.desplazamiento), real: null }) }
-    const xHoy = Math.max(0, Math.min(1, dias(ini, hoy) / total))
-    pts.push({ x: 0, plan: null, real: 0 }, { x: xHoy, plan: null, real: res.real })
-    return pts.sort((a, b) => a.x - b.x)
-  }, [res, hoy])
+  // Curva: programa en 20 cortes del plazo vigente; real = serie agregada de los partes (avance.serie_avance) rematada con el avance de hoy. La misma función pinta la curva del cliente (R4: una sola cifra).
+  const curva = useMemo(() => puntosCurva(res, datos.serie || []), [res, datos.serie])
   const alertas = (datos.alertas || []).slice(0, 6)
   const pendientes = (datos.aprobaciones || []).filter(a => a.estado === 'pend')
   // R8: por zona, cada proceso por separado (nunca se suman kg de procesos distintos).
@@ -384,9 +376,22 @@ function PanelConfig({ datos, res, recargar, otsERP, onCompartir }) {
             <Switch on={ot.portal_publicado} onChange={v => run(() => api.actualizarOT(ot.id, { portal_publicado: v }), v ? 'Portal publicado: el cliente con acceso ya puede ver la obra' : 'Portal despublicado')} />
             <div style={{ fontSize: 12.5, flex: 1, minWidth: 240 }}><b>Portal publicado.</b> Mientras esté apagado, el cliente no ve nada aunque tenga usuario. Lo que ve está en la vista «Cliente».</div>
           </div>
-          <div style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap' }}>
-            <Switch on={!!ot.mostrar_proyeccion_cliente} onChange={v => run(() => api.actualizarOT(ot.id, { mostrar_proyeccion_cliente: v }), v ? 'El cliente ahora ve el término proyectado y el atraso' : 'El cliente ya no ve la proyección')} />
-            <div style={{ fontSize: 12.5, flex: 1, minWidth: 240 }}><b>Mostrar proyección al cliente.</b> Apagado por defecto: el cliente no ve término proyectado, días de atraso, multa ni ritmo. Enciéndelo solo si Gerencia decide informarlo.</div>
+          <div style={{ borderTop: '1px solid ' + S.lineSoft, paddingTop: 10 }}>
+            <Eyebrow style={{ marginBottom: 8 }}>Qué ve el cliente (R9)</Eyebrow>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 10 }}>
+              {[
+                ['ver_modelo_3d', 'Modelo 3D', 'Pestaña con el modelo girable, color por proceso, filtro y leyenda. Sin «Subir IFC» ni «Geometría».'],
+                ['ver_tablero', 'Tablero de estadísticas', 'Medidor de avance, plazo, curva programa vs. real, cadena de procesos con kg y kg fabricados / despachados / montados.'],
+                ['ver_proyeccion_edp', 'Proyección de EDP', 'Estimación de los próximos estados de pago según los kg avanzados.'],
+                ['mostrar_proyeccion_cliente', 'Término proyectado y ritmo', 'APAGADO por defecto: con esto apagado el cliente no ve ninguna mención de atraso, multa ni ritmo.'],
+              ].map(([k, t, dsc]) => (
+                <div key={k} style={{ display: 'flex', gap: 12, alignItems: 'flex-start', border: '1px solid ' + S.line, background: S.panel2, padding: '9px 11px' }}>
+                  <Switch on={k === 'mostrar_proyeccion_cliente' ? !!ot[k] : ot[k] !== false} onChange={v => run(() => api.actualizarOT(ot.id, { [k]: v }), (v ? 'El cliente ahora ve: ' : 'El cliente ya no ve: ') + t.toLowerCase())} />
+                  <div style={{ fontSize: 12.5, flex: 1 }}><b>{t}.</b> <span style={{ color: S.textSoft }}>{dsc}</span></div>
+                </div>
+              ))}
+            </div>
+            <Nota style={{ marginTop: 6 }}>Apagar un interruptor quita ese bloque del portal al instante. La separación de lo interno la sigue haciendo la base de datos.</Nota>
           </div>
           <div style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap' }}>
             <Switch on={!!ot.terminada} onChange={v => run(() => api.actualizarOT(ot.id, { terminada: v }), v ? 'OT marcada como terminada' : 'OT de vuelta en curso')} />
