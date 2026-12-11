@@ -13,9 +13,14 @@ import { reservarNumeroOC } from './correlativos.js'
 // ============================================================
 
 import { SEREIN } from './theme-serein.js'
+import { supabase } from './supabase.js'
+import { sugerirEnlaces, aplicarEnlaces, estadoFactura, otsDeOC, filaAFactura as filaAFacturaOC, rutN } from './ocFacturas.js'
+import { leerDTE, ocDigitos } from './dteXml.js'
+import { Upload } from 'lucide-react'
 // Paleta reskineada a la identidad Serein 2026 — mismas claves, solo cambian los valores hex.
 const C = { naranja: SEREIN.orange, teal: '#0E7A8F', carbon: SEREIN.text, verde: SEREIN.green, rojo: SEREIN.red, gris: SEREIN.textFaint, azul: SEREIN.ink }
 const clp = n => '$' + Math.round(n || 0).toLocaleString('es-CL')
+const fmtF = f => { const s = String(f || ''); return /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(8, 10) + '/' + s.slice(5, 7) : s }
 // num(): lectura común de números con signo y decimales (ver numeros.js, auditoría D-6)
 // Porcentajes de reparto: admiten decimales (el reparto por m² casi nunca da exacto)
 const pctNum = s => { let x = String(s == null ? '' : s).trim().replace(/[^\d.,-]/g, ''); if (x.includes(',')) x = x.replace(/\./g, '').replace(',', '.'); else if (/^-?\d{1,3}(\.\d{3})+$/.test(x)) x = x.replace(/\./g, ''); const v = parseFloat(x); return isNaN(v) ? 0 : v }
@@ -184,8 +189,12 @@ export function FacturasDeOC({ oc, libroCompras = [], ocs = [], onChange, compac
   )
 }
 
-function FilaOC({ oc, otsDisponibles, upd, onDelete, proveedores = PROVEEDORES_FICHA, libroCompras = [], ocs = [] }) {
+function FilaOC({ oc, otsDisponibles, upd, onDelete, proveedores = PROVEEDORES_FICHA, libroCompras = [], ocs = [], sugerida = null, otsInfo = [] }) {
   const [abierta, setAbierta] = useState(false)
+  const ef = estadoFactura(oc)
+  const otTxt = otsDeOC(oc)
+  const clienteOT = n => { const o = (otsInfo || []).find(x => x.numero === n); return o && o.cliente ? o.cliente : '' }
+  const ligarSugerida = () => sugerida && upd(oc.id, { facturas: [...(oc.facturas || []), filaAFacturaOC(sugerida.fila, { ligadaEn: hoy() })] })
   const setProv = v => { const p = buscarProv(proveedores, v); upd(oc.id, { proveedor: v, ...(p ? { rut: p.rut || oc.rut, direccion: p.direccion || oc.direccion } : {}) }) }
   const v = vencOC(oc), vencido = ocPorPagar(oc) && v && v < hoy()
   const asigs = oc.asignaciones || []
@@ -201,7 +210,19 @@ function FilaOC({ oc, otsDisponibles, upd, onDelete, proveedores = PROVEEDORES_F
   return (
     <>
       <tr style={{ borderBottom: '1px solid #DFE4EA', background: vencido ? '#FDECDD' : 'transparent' }}>
-        <td style={{ padding: '4px 6px' }}><input value={oc.numero} onChange={e => upd(oc.id, { numero: e.target.value })} style={{ ...inp, width: 66, fontWeight: 600, padding: '5px 6px' }} />{!mensual && asigs.length === 0 ? <div title="No está ligada a ninguna OT: no aparece en ninguna ficha" style={{ fontSize: 10, color: '#C2570B', marginTop: 2, fontWeight: 600 }}>Sin OT</div> : null}{facturasDeOC(oc).length ? <div style={{ fontSize: 10, color: C.verde, marginTop: 2 }}>Fact. {facturasDeOC(oc).map(f => f.folio).join(', ')}</div> : null}</td>
+        <td style={{ padding: '4px 6px' }}><input value={oc.numero} onChange={e => upd(oc.id, { numero: e.target.value })} style={{ ...inp, width: 66, fontWeight: 600, padding: '5px 6px' }} /></td>
+        <td style={{ padding: '4px 6px', whiteSpace: 'nowrap' }}>
+          {otTxt.texto === 'Mensual' ? <span style={{ fontSize: 11.5, color: C.gris }}>Mensual</span>
+            : otTxt.ots.length === 0 ? <span style={{ fontSize: 11, color: '#C2570B', background: '#FDECDD', padding: '2px 6px', borderRadius: 4 }}>sin OT</span>
+            : otTxt.ots.map(n => <span key={n} title={clienteOT(n)} style={{ display: 'inline-block', fontSize: 11.5, fontWeight: 700, color: C.azul, background: '#EEF2F7', padding: '2px 7px', borderRadius: 4, marginRight: 3 }}>OT {n}{clienteOT(n) && otTxt.ots.length === 1 ? <span style={{ fontWeight: 400, color: C.gris }}> · {clienteOT(n).slice(0, 14)}</span> : null}</span>)}
+        </td>
+        <td style={{ padding: '4px 6px', whiteSpace: 'nowrap' }}>
+          {ef.estado === 'completa' ? <span title={'Facturada: ' + ef.facturas.map(f => 'F ' + f.folio).join(', ')} style={{ fontSize: 11.5, fontWeight: 700, color: C.verde, background: '#E6F7EE', padding: '2px 7px', borderRadius: 4 }}>✓ {ef.facturas.length === 1 ? 'F ' + ef.facturas[0].folio : ef.facturas.length + ' facturas'}{ef.facturas.some(f => f.auto) ? <span title="Ligada automáticamente desde el Libro de Compras" style={{ fontWeight: 400, color: C.gris }}> · auto</span> : null}</span>
+            : ef.estado === 'parcial' ? <span title={'Facturado ' + clp(ef.suma) + ' de ' + clp(ef.neto)} style={{ fontSize: 11.5, fontWeight: 700, color: C.naranja, background: '#FDECDD', padding: '2px 7px', borderRadius: 4 }}>Parcial · falta {clp(ef.neto - ef.suma)}</span>
+            : ef.estado === 'excede' ? <span title={'Facturado ' + clp(ef.suma) + ' de ' + clp(ef.neto)} style={{ fontSize: 11.5, fontWeight: 700, color: C.rojo, background: '#FCEBEA', padding: '2px 7px', borderRadius: 4 }}>Excede en {clp(ef.suma - ef.neto)}</span>
+            : sugerida ? <span style={{ fontSize: 11.5, color: C.teal, background: '#E3F3F6', padding: '2px 7px', borderRadius: 4 }} title={sugerida.motivo + ' · ' + (sugerida.fila.provider_name || '') + ' · neto ' + clp(Number(sugerida.fila.neto) || 0)}>¿F {sugerida.fila.document_number} del {fmtF(sugerida.fila.emission_date)}? <button onClick={ligarSugerida} style={{ marginLeft: 4, border: 'none', background: C.teal, color: '#fff', padding: '1px 7px', borderRadius: 3, cursor: 'pointer', fontSize: 11, fontWeight: 700 }}>Ligar</button></span>
+            : <span style={{ fontSize: 11.5, fontWeight: 700, color: '#C2570B', background: '#FDECDD', padding: '2px 7px', borderRadius: 4 }}>Sin factura</span>}
+        </td>
         <td style={{ padding: '4px 6px' }}><input list="prov-list-oc" value={oc.proveedor} onChange={e => setProv(e.target.value)} style={{ ...inp, width: 180, padding: '5px 6px' }} /></td>
         <td style={{ padding: '4px 6px' }}><input value={oc.rut || ''} onChange={e => upd(oc.id, { rut: e.target.value })} style={{ ...inp, width: 100, padding: '5px 6px' }} /></td>
         <td style={{ padding: '4px 6px' }}><select value={oc.categoria || ''} onChange={e => upd(oc.id, { categoria: e.target.value })} style={{ ...inp, width: 120, padding: '5px 6px' }}><option value="">—</option>{CATEGORIAS.map(x => <option key={x}>{x}</option>)}</select>{esGastoMensual(oc) ? <div style={{ fontSize: 10, color: '#C2570B', marginTop: 2 }}>Gasto mensual</div> : null}</td>
@@ -220,7 +241,7 @@ function FilaOC({ oc, otsDisponibles, upd, onDelete, proveedores = PROVEEDORES_F
       </tr>
       {abierta && (
         <tr style={{ background: '#F2F4F7' }}>
-          <td colSpan={12} style={{ padding: '10px 14px' }}>
+          <td colSpan={14} style={{ padding: '10px 14px' }}>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 8, marginBottom: 10 }}>
               <label style={{ fontSize: 11, color: C.gris }}>Área principal<select value={oc.area || ''} onChange={e => upd(oc.id, { area: e.target.value })} style={{ ...inp, width: '100%', marginTop: 3 }}><option value="">—</option>{AREAS.map(a => <option key={a}>{a}</option>)}</select></label>
               <label style={{ fontSize: 11, color: C.gris }}>Detalle<input value={oc.detalle || ''} onChange={e => upd(oc.id, { detalle: e.target.value })} placeholder="Detalle de la compra" style={{ ...inp, width: '100%', marginTop: 3 }} /></label>
@@ -452,7 +473,78 @@ function GastosMensuales({ ocs }) {
 
 export default function OrdenesCompraModule({ pp = { ocs: [] }, setPp = () => {}, ots = [], proveedores = null, libroCompras = [] }) {
   const ocs = pp.ocs || []
-  const provLista = proveedores || listaProveedores(pp, libroCompras)
+  // El Libro de Compras se trae acá si no viene de afuera (el Dashboard no lo pasa): sin él las OC no sabían si su factura llegó.
+  const [libroLocal, setLibroLocal] = useState(null)
+  useEffect(() => {
+    if (libroCompras && libroCompras.length) return
+    let vivo = true
+    supabase.from('libro_compras').select('id,emission_date,document_type,document_number,provider_name,provider_rut,neto,iva,document_total,estado_pago,ot_id,cc_ot,oculto')
+      .then(({ data }) => { if (vivo && data) setLibroLocal(data) }).catch(() => {})
+    return () => { vivo = false }
+  }, [])
+  const libro = (libroCompras && libroCompras.length) ? libroCompras : (libroLocal || [])
+  // Sincronización automática: facturas del libro que calzan por RUT y monto con una OC sin factura se ligan solas (una vez por carga).
+  const [sugeridas, setSugeridas] = useState({})
+  const [avisoSync, setAvisoSync] = useState('')
+  const sincronizado = useRef(false)
+  useEffect(() => {
+    if (!libro.length || !ocs.length) return
+    const { seguras, posibles } = sugerirEnlaces(ocs, libro)
+    const porOC = {}; for (const p of posibles) if (!porOC[p.oc.id]) porOC[p.oc.id] = p
+    setSugeridas(porOC)
+    if (seguras.length && !sincronizado.current) {
+      sincronizado.current = true
+      guardarOcFrescoEn(pp, setPp, base => aplicarEnlaces(base, libro, seguras).ocs)
+      setAvisoSync(seguras.length + (seguras.length === 1 ? ' factura nueva se ligó sola a su OC: ' : ' facturas nuevas se ligaron solas a sus OC: ') + seguras.slice(0, 6).map(e => 'F ' + e.fila.document_number + ' → OC ' + e.oc.numero).join(', ') + (seguras.length > 6 ? '…' : ''))
+    }
+  }, [libro, ocs.map(o => o.id + ':' + (o.facturas || []).length + ':' + (o.rut || '')).join('|')])
+  const provLista = proveedores || listaProveedores(pp, libro)
+  // Subir facturas en XML (DTE del SII): entran al Libro de Compras si no estaban y se ligan a su OC
+  // por la referencia 801 (número de OC dentro del XML) o, si no viene, por RUT + monto.
+  const xmlRef = useRef(null)
+  const [subiendoXml, setSubiendoXml] = useState(false)
+  async function subirXML(files) {
+    if (!files || !files.length) return
+    setSubiendoXml(true)
+    try {
+      const docs = []
+      for (const f of files) { try { docs.push(...leerDTE(await f.text()).map(d => ({ ...d, archivo: f.name }))) } catch (e) { docs.push({ error: 'No se pudo leer', archivo: f.name }) } }
+      const facturas = docs.filter(d => !d.error && [33, 34, 46].includes(d.tipo))
+      const otros = docs.filter(d => d.error || ![33, 34, 46].includes(d.tipo))
+      // 1) al libro las que no están (mismo folio + RUT)
+      let libroAct = libro.slice()
+      const nuevasLibro = []
+      for (const d of facturas) {
+        const ya = libroAct.find(r => String(r.document_number || '').trim() === String(d.folio).trim() && rutN(r.provider_rut) === rutN(d.emisorRut))
+        if (ya) { d.libroRow = ya; continue }
+        const reg = { emission_date: d.fecha || hoy(), document_number: d.folio, provider_name: d.emisorNombre, provider_rut: d.emisorRut, document_type: d.tipo === 34 ? 'Factura exenta' : 'Factura', neto: d.neto || d.exento, iva: d.iva, document_total: d.total, exenta: d.tipo === 34, estado_pago: 'Pendiente', oculto: false, origen: 'xml' }
+        try {
+          const { data, error } = await supabase.from('libro_compras').insert(reg).select().single()
+          if (error) throw error
+          d.libroRow = data; libroAct.push(data); nuevasLibro.push(d)
+        } catch (e) { d.error = 'No se pudo guardar en el libro: ' + (e.message || e) }
+      }
+      setLibroLocal(libroAct)
+      // 2) ligar: por número de OC del XML (misma empresa), si no por RUT + monto
+      const porRef = [], porMonto = [], sinOC = []
+      const ocsAct = ocs
+      for (const d of facturas.filter(x => x.libroRow && !x.error)) {
+        const yaLigada = ocsAct.find(o => (o.facturas || []).some(f => String(f.libroId) === String(d.libroRow.id)))
+        if (yaLigada) { d.oc = yaLigada; d.como = 'ya estaba'; continue }
+        const oc = d.ocRef ? ocsAct.find(o => ocDigitos(o.numero) === ocDigitos(d.ocRef) && (!o.rut || rutN(o.rut) === rutN(d.emisorRut))) : null
+        if (oc) { porRef.push({ fila: d.libroRow, oc, motivo: 'OC ' + d.ocRef + ' indicada en el XML' }); d.oc = oc; d.como = 'por el XML'; continue }
+        const { seguras } = sugerirEnlaces(ocsAct, [d.libroRow])
+        if (seguras.length) { porMonto.push(seguras[0]); d.oc = seguras[0].oc; d.como = 'por RUT y monto' } else sinOC.push(d)
+      }
+      const enlaces = [...porRef, ...porMonto]
+      if (enlaces.length) await guardarOcFrescoEn(pp, setPp, base => aplicarEnlaces(base, libroAct, enlaces).ocs)
+      const lineas = []
+      lineas.push(facturas.length + (facturas.length === 1 ? ' factura leída' : ' facturas leídas') + ' · ' + nuevasLibro.length + ' nueva(s) en el Libro de Compras · ' + enlaces.length + ' ligada(s) a su OC.')
+      for (const d of facturas) lineas.push('• F ' + d.folio + ' ' + (d.emisorNombre || '').slice(0, 28) + ' ' + clp(d.neto || d.exento) + (d.error ? ' — ' + d.error : d.oc ? ' → OC ' + d.oc.numero + ' (' + d.como + ')' : ' — sin OC con ese monto (si hay una OC abierta del proveedor, aparece como sugerida en la columna Factura)' + (d.ocRef ? ' (el XML dice OC ' + d.ocRef + ', no existe en el ERP)' : '')))
+      for (const d of otros) lineas.push('• ' + (d.archivo || '') + ': ' + (d.error || ('es ' + (d.tipoNombre || 'otro documento') + ', no se carga')))
+      window.alert(lineas.join('\n'))
+    } finally { setSubiendoXml(false); if (xmlRef.current) xmlRef.current.value = '' }
+  }
   const otsDisponibles = [...new Set((ots || []).map(o => o.numero).filter(Boolean))]
   const otsInfo = (ots || []).filter(o => o.numero).map(o => ({ numero: o.numero, m2: parseFloat(o.m2) || 0, cliente: o.cliente || '', estado: o.estado }))
   // pp.ocs tambien lo escriben ProveedoresPagosModule.jsx y
@@ -494,9 +586,11 @@ export default function OrdenesCompraModule({ pp = { ocs: [] }, setPp = () => {}
   const nueva = () => nuevaOC(ocs)
   const [busca, setBusca] = useState('')
   const [fEst, setFEst] = useState('')
+  const [fFac, setFFac] = useState('')
+  const filtroFactura = o => { if (!fFac) return true; const e = estadoFactura(o).estado; if (fFac === 'sin') return e === 'sin'; if (fFac === 'con') return e !== 'sin'; if (fFac === 'parcial') return e === 'parcial' || e === 'excede'; if (fFac === 'sug') return e === 'sin' && !!sugeridas[o.id]; return true }
   const mostradas = ocs.filter(o =>
-    (!busca || (String(o.numero) + ' ' + (o.proveedor || '') + ' ' + (o.rut || '') + ' ' + (o.categoria || '')).toLowerCase().includes(busca.toLowerCase())) &&
-    (!fEst || o.estadoPago === fEst)
+    (!busca || (String(o.numero) + ' ' + (o.proveedor || '') + ' ' + (o.rut || '') + ' ' + (o.categoria || '') + ' ot ' + otsDeOC(o).ots.join(' ot ') + ' ' + estadoFactura(o).facturas.map(f => 'f ' + f.folio).join(' ')).toLowerCase().includes(busca.toLowerCase())) &&
+    (!fEst || o.estadoPago === fEst) && filtroFactura(o)
   ).sort((a, b) => (parseInt(String(b.numero).replace(/\D/g, ''), 10) || 0) - (parseInt(String(a.numero).replace(/\D/g, ''), 10) || 0))
   const [page, setPage] = useState(1)
   const pg = paginar(mostradas, page)
@@ -515,22 +609,26 @@ export default function OrdenesCompraModule({ pp = { ocs: [] }, setPp = () => {}
       <GastosMensuales ocs={ocs} />
       <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', marginBottom: 12 }}>
         <button onClick={() => setCreando(true)} style={{ background: C.naranja, color: '#fff', border: 'none', padding: '8px 14px', cursor: 'pointer', fontSize: 13, fontFamily: SEREIN.fontDisplay, fontWeight: 600, textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: 6 }}><Plus size={15} /> Agregar OC</button>
+        <input ref={xmlRef} type="file" accept=".xml,text/xml" multiple style={{ display: 'none' }} onChange={e => subirXML([...e.target.files])} />
+        <button onClick={() => xmlRef.current && xmlRef.current.click()} disabled={subiendoXml} title="Sube los XML de las facturas electrónicas de tus proveedores: entran al Libro de Compras y se ligan a su OC" style={{ background: '#fff', color: C.azul, border: '1px solid ' + C.azul, padding: '7px 12px', cursor: 'pointer', fontSize: 12.5, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6 }}><Upload size={13} />{subiendoXml ? 'Leyendo…' : 'Subir facturas XML'}</button>
         <div style={{ display: 'flex', alignItems: 'center', gap: 4, border: '1px solid #DFE4EA', padding: '2px 6px' }}>
           <Search size={13} color={C.gris} />
           <input value={busca} onChange={e => setBusca(e.target.value)} placeholder="Buscar N°/proveedor/RUT/categoría…" style={{ border: 'none', outline: 'none', fontSize: 12.5, width: 190 }} />
         </div>
         <select style={inp} value={fEst} onChange={e => setFEst(e.target.value)}><option value="">Todos los estados</option>{ESTADOS_PAGO.map(x => <option key={x}>{x}</option>)}</select>
+        <select style={inp} value={fFac} onChange={e => setFFac(e.target.value)} title="Filtrar por factura del proveedor"><option value="">Con y sin factura</option><option value="sin">Sin factura ({ocs.filter(o => estadoFactura(o).estado === 'sin').length})</option><option value="sug">Con factura sugerida ({ocs.filter(o => estadoFactura(o).estado === 'sin' && sugeridas[o.id]).length})</option><option value="parcial">Facturada en parte</option><option value="con">Con factura</option></select>
         <span style={{ fontSize: 12.5, color: C.gris }}>{mostradas.length} OC · Total {clp(totalTodas)} · <b style={{ color: C.rojo }}>Por pagar {clp(totalPend)}</b></span>
         {guardadaMsg && <span style={{ fontSize: 12.5, color: C.verde, fontWeight: 700 }}>✓ {guardadaMsg}</span>}
       </div>
+      {avisoSync && <div style={{ fontSize: 12.5, color: '#1B7A4A', background: '#E6F7EE', border: '1px solid ' + C.verde, padding: '7px 12px', marginBottom: 10, display: 'flex', justifyContent: 'space-between', gap: 10 }}><span>✓ {avisoSync}. Si alguna no corresponde, ábrela y quítala.</span><button onClick={() => setAvisoSync('')} style={{ border: 'none', background: 'none', cursor: 'pointer', color: C.gris }}>✕</button></div>}
       <div style={{ background: '#fff', border: '1px solid #DFE4EA', overflowX: 'auto', padding: 8 }}>
         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
           <thead><tr style={{ borderBottom: '1px solid #E4E8ED' }}>
-            {['Nº OC', 'Proveedor', 'RUT', 'Categoría', 'Fecha', 'Neto', 'IVA', 'Total', 'Plazo', 'Vencimiento', 'Estado de pago', ''].map((h, hi) => <th key={hi} style={{ textAlign: ['Neto', 'IVA', 'Total'].includes(h) ? 'right' : 'left', padding: '5px 6px', fontSize: 10.5, color: C.gris, textTransform: 'uppercase', whiteSpace: 'nowrap', ...(h === '' ? { position: 'sticky', right: 0, background: '#fff', zIndex: 3 } : {}) }}>{h || 'Acciones'}</th>)}
+            {['Nº OC', 'OT', 'Factura', 'Proveedor', 'RUT', 'Categoría', 'Fecha', 'Neto', 'IVA', 'Total', 'Plazo', 'Vencimiento', 'Estado de pago', ''].map((h, hi) => <th key={hi} style={{ textAlign: ['Neto', 'IVA', 'Total'].includes(h) ? 'right' : 'left', padding: '5px 6px', fontSize: 10.5, color: C.gris, textTransform: 'uppercase', whiteSpace: 'nowrap', ...(h === '' ? { position: 'sticky', right: 0, background: '#fff', zIndex: 3 } : {}) }}>{h || 'Acciones'}</th>)}
           </tr></thead>
           <tbody>
-            {pg.items.map(o => <FilaOC key={o.id} oc={o} otsDisponibles={otsDisponibles} upd={upd} onDelete={eliminar} proveedores={provLista} libroCompras={libroCompras} ocs={ocs} />)}
-            {mostradas.length === 0 && <tr><td colSpan={12} style={{ padding: 16, textAlign: 'center', color: '#9AA3AD' }}>Sin órdenes de compra.</td></tr>}
+            {pg.items.map(o => <FilaOC key={o.id} oc={o} otsDisponibles={otsDisponibles} upd={upd} onDelete={eliminar} proveedores={provLista} libroCompras={libro} ocs={ocs} sugerida={sugeridas[o.id] || null} otsInfo={otsInfo} />)}
+            {mostradas.length === 0 && <tr><td colSpan={14} style={{ padding: 16, textAlign: 'center', color: '#9AA3AD' }}>Sin órdenes de compra.</td></tr>}
           </tbody>
         </table>
         <Paginador page={pg.page} paginas={pg.paginas} total={pg.total} setPage={setPage} />
