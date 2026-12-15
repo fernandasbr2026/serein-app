@@ -6,6 +6,7 @@ import * as XLSX from 'xlsx'
 import { SEREIN } from './theme-serein.js'
 import { pullState, pushState } from './sync.js'
 import { obtenerFeriadosChile } from './feriadosChile.js'
+import FichasIngresoCyE from './FichasIngresoCyE.jsx'
 // Paleta reskineada a la identidad Serein 2026 — mismas claves, solo cambian los valores hex.
 const C = { naranja: SEREIN.orange, carbon: SEREIN.text, verde: SEREIN.green, rojo: SEREIN.red, gris: SEREIN.textFaint, azul: '#0E7A8F', morado: '#5B4E8C' }
 const clp = n => '$' + Math.round(n || 0).toLocaleString('es-CL')
@@ -1608,6 +1609,7 @@ export default function ManoObraModule({ esGerencia, editaRegistros = false, ots
     { id: 'costos', label: 'Costos por OT', icono: <Wallet size={13} /> },
     { id: 'nomina', label: 'Nómina / Valores', icono: <Table2 size={13} /> },
     { id: 'informes', label: 'Informes', icono: <Download size={13} /> },
+    { id: 'fichas', label: 'Fichas de ingreso', icono: <FileText size={13} /> },
   ] : [
     { id: 'registro', label: 'Registro diario', icono: <CalendarDays size={13} /> },
     { id: 'hex', label: 'Extras', icono: <Clock3 size={13} /> },
@@ -1627,6 +1629,7 @@ export default function ManoObraModule({ esGerencia, editaRegistros = false, ots
       {tab === 'resumen' && esGerencia && <ResumenMensual mo={mo} setMo={setMo} otsDisponibles={otsDisponibles} />}
       {tab === 'nomina' && esGerencia && <NominaMO mo={mo} setMo={setMo} />}
       {tab === 'informes' && esGerencia && <Informes mo={mo} />}
+      {tab === 'fichas' && esGerencia && <FichasIngresoCyE trabajadores={mo.trabajadores || []} usuario={usuario} />}
     </div>
   )
 }
