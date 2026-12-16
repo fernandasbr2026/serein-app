@@ -7,9 +7,9 @@
 // Después, desde la pestaña Calidad de la OT, la marca se carga al protocolo
 // (ver RegistrosParaProtocolos.jsx). Tabla propia: nada pasa por app_state.
 import React, { useState, useEffect, useMemo, useRef } from 'react'
-import { Plus, Camera, Trash2, ArrowLeft, Search, ChevronDown, ChevronUp, X, Check, Image as ImageIcon, FileText } from 'lucide-react'
+import { Plus, Camera, Trash2, ArrowLeft, Search, ChevronDown, ChevronUp, X, Check, Image as ImageIcon, FileText, Sparkles } from 'lucide-react'
 import * as api from './api.js'
-import { etapasVacias, normalizarEtapas, avance, totalFotos } from './aplicar.js'
+import { etapasVacias, normalizarEtapas, avance, totalFotos, aplicarLecturaIA } from './aplicar.js'
 import { useEsMovil } from '../ui.jsx'
 
 const T = { o: '#F77716', od: '#D9600A', os: '#FDECDD', ink: '#101315', fog: '#F2F4F7', fog2: '#E2E7EC', line: '#DFE4EA', t: '#191C20', ts: '#5A636E', tf: '#9AA3AD', g: '#1B9E5D', gs: '#E6F7EE', r: '#C5453D', rs: '#FDECEA', b: '#2B5FB3', bs: '#EAF1FB', disp: "'Archivo', sans-serif" }
@@ -129,6 +129,8 @@ function Registro({ reg, ots, email, onVolver, onGuardado, onEliminado, movil })
   const [estado, setEstado] = useState('guardado') // guardado | guardando | error
   const [msg, setMsg] = useState('')
   const timer = useRef(null)
+  const etapasRef = useRef(etapas); etapasRef.current = etapas
+  const [leyendo, setLeyendo] = useState(null) // clave del bloque que la IA está leyendo
   const ultimo = useRef(JSON.stringify(normalizarEtapas(reg.etapas)))
   useEffect(() => { setEtapas(normalizarEtapas(reg.etapas)); ultimo.current = JSON.stringify(normalizarEtapas(reg.etapas)) }, [reg.id])
 
@@ -145,8 +147,8 @@ function Registro({ reg, ots, email, onVolver, onGuardado, onEliminado, movil })
   }
   const setAmb = (k, v) => persistir({ ...etapas, ambiental: { ...etapas.ambiental, [k]: v } })
   const setCapa = (i, k, v) => persistir({ ...etapas, capas: etapas.capas.map((c, j) => j === i ? { ...c, [k]: v } : c) })
-  const addCapa = () => { const n = etapas.capas.length + 1; persistir({ ...etapas, capas: [...etapas.capas, { nombre: 'Capa ' + n, producto: '', solicitado: '', modo: 'auto', fecha: '', hora: '', fotos: [] }] }); setAbiertas(a => ({ ...a, ['capa' + (n - 1)]: true })) }
-  const delCapa = i => { if (etapas.capas[i].fotos.length && !window.confirm('¿Quitar esta capa con sus ' + etapas.capas[i].fotos.length + ' fotos?')) return; etapas.capas[i].fotos.forEach(f => api.quitarFoto(f.path)); persistir({ ...etapas, capas: etapas.capas.filter((_, j) => j !== i) }, true) }
+  const addCapa = () => { const n = etapas.capas.length + 1; persistir({ ...etapas, capas: [...etapas.capas, { nombre: 'Capa ' + n, producto: '', solicitado: '', modo: 'auto', fecha: '', hora: '', fotos: [], ambiental: { humedad: '', tAmbiente: '', tPieza: '', ptoRocio: '', leido: '', revisado: false, fotos: [] } }] }); setAbiertas(a => ({ ...a, ['capa' + (n - 1)]: true })) }
+  const delCapa = i => { if (etapas.capas[i].fotos.length && !window.confirm('¿Quitar esta capa con sus ' + etapas.capas[i].fotos.length + ' fotos?')) return; etapas.capas[i].fotos.forEach(f => api.quitarFoto(f.path)); (etapas.capas[i].ambiental.fotos || []).forEach(f => api.quitarFoto(f.path)); persistir({ ...etapas, capas: etapas.capas.filter((_, j) => j !== i) }, true) }
 
   // Subida de fotos: la hora queda sola (auto) o la que esté escrita (manual) en esa etapa.
   const subir = async (clave, files, destino) => {
@@ -158,7 +160,17 @@ function Registro({ reg, ots, email, onVolver, onGuardado, onEliminado, movil })
     }
     setSubiendo(null)
     if (nuevas.length) await persistir(destino.poner(etapas, nuevas), true)
+    if (nuevas.length && destino.leerIA) leerIA(clave, lista[0], destino.leerIA)
   }
+  // La IA mira la foto del instrumento y precarga humedad, temperaturas y punto de rocío (marcados para revisar).
+  const leerIA = async (clave, file, aplicar) => {
+    setLeyendo(clave)
+    try { const datos = await api.leerAmbiental(file); const e = etapasRef.current; const r = aplicar(e, b => aplicarLecturaIA(b, datos)); if (r) await persistir(r, true); if (datos && datos.confianza === 'baja') setMsg('La IA no leyó con claridad los valores del instrumento' + (datos.notas ? ': ' + datos.notas : '.') + ' Revísalos o escríbelos a mano.') }
+    catch (e) { setMsg('No se pudo leer la foto con IA: ' + api.errorLegible(e) + ' Puedes escribir los valores a mano.') }
+    setLeyendo(null)
+  }
+  const setCapaAmb = (i, k, v) => persistir({ ...etapas, capas: etapas.capas.map((c, j) => j === i ? { ...c, ambiental: { ...c.ambiental, [k]: v } } : c) })
+  const reLeer = (clave, fotos, aplicar) => async () => { const f = fotos[fotos.length - 1]; if (!f) return; try { const b = await (await fetch(f.url)).blob(); await leerIA(clave, new File([b], f.nombre || 'ambiental.jpg', { type: b.type || 'image/jpeg' }), aplicar) } catch (e) { setMsg('No se pudo volver a leer la foto.') } }
   const quitar = async (foto, sacar) => { if (!window.confirm('¿Quitar esta foto?')) return; await api.quitarFoto(foto.path); await persistir(sacar(etapas), true) }
   const tog = k => setAbiertas(a => ({ ...a, [k]: !a[k] }))
 
@@ -180,8 +192,8 @@ function Registro({ reg, ots, email, onVolver, onGuardado, onEliminado, movil })
 
     <Etapa abiertas={abiertas} onToggle={tog} clave="ambiental" titulo="1 · Fotografía ambiental" enCurso={pend === 'ambiental'} estadoPill={pillFotos(etapas.ambiental.fotos.length, etapas.ambiental.hora)}>
       <SelHora obj={etapas.ambiental} onSet={setAmb} />
-      <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}><div style={{ flex: 1 }}><Lbl>% Humedad (opcional)</Lbl><input value={etapas.ambiental.humedad || ''} onChange={e => setAmb('humedad', e.target.value)} style={inp} inputMode="decimal" /></div><div style={{ flex: 1 }}><Lbl>T° ambiente (opcional)</Lbl><input value={etapas.ambiental.tAmbiente || ''} onChange={e => setAmb('tAmbiente', e.target.value)} style={inp} inputMode="decimal" /></div></div>
-      <Fotos movil={movil} subiendo={subiendo} onSubir={subir} onQuitar={quitar} reg={reg} clave="ambiental" etiqueta="Ambiental" fotos={etapas.ambiental.fotos} modoFn={modoDe(etapas.ambiental)} poner={(e, n) => { const f = n[0]; return { ...e, ambiental: { ...e.ambiental, fotos: [...e.ambiental.fotos, ...n], fecha: e.ambiental.fecha || f.fecha, hora: e.ambiental.hora || f.hora } } }} sacar={(e, f) => ({ ...e, ambiental: { ...e.ambiental, fotos: e.ambiental.fotos.filter(x => x.path !== f.path) } })} />
+      <Lecturas obj={etapas.ambiental} onSet={setAmb} leyendo={leyendo === 'ambiental'} onReLeer={reLeer('ambiental', etapas.ambiental.fotos, (e, f) => ({ ...e, ambiental: f(e.ambiental).bloque }))} />
+      <Fotos movil={movil} subiendo={subiendo} onSubir={subir} onQuitar={quitar} reg={reg} clave="ambiental" etiqueta="Ambiental" fotos={etapas.ambiental.fotos} modoFn={modoDe(etapas.ambiental)} leerIA={(e, f) => ({ ...e, ambiental: f(e.ambiental).bloque })} poner={(e, n) => { const f = n[0]; return { ...e, ambiental: { ...e.ambiental, fotos: [...e.ambiental.fotos, ...n], fecha: e.ambiental.fecha || f.fecha, hora: e.ambiental.hora || f.hora } } }} sacar={(e, f) => ({ ...e, ambiental: { ...e.ambiental, fotos: e.ambiental.fotos.filter(x => x.path !== f.path) } })} />
     </Etapa>
     <Etapa abiertas={abiertas} onToggle={tog} clave="granallado" titulo="2 · Granallado" enCurso={pend === 'granallado'} estadoPill={pillFotos(etapas.granallado.fotos.length)}>
       <Fotos movil={movil} subiendo={subiendo} onSubir={subir} onQuitar={quitar} reg={reg} clave="granallado" etiqueta="Granallado" fotos={etapas.granallado.fotos} modoFn={() => ({ modo: 'auto' })} poner={(e, n) => ({ ...e, granallado: { fotos: [...e.granallado.fotos, ...n] } })} sacar={(e, f) => ({ ...e, granallado: { fotos: e.granallado.fotos.filter(x => x.path !== f.path) } })} />
@@ -189,6 +201,11 @@ function Registro({ reg, ots, email, onVolver, onGuardado, onEliminado, movil })
     {etapas.capas.map((c, i) => (<Etapa key={i} abiertas={abiertas} onToggle={tog} clave={'capa' + i} titulo={(3 + i) + ' · ' + (i === 0 ? 'Primera capa' : i === 1 ? 'Segunda capa' : c.nombre || ('Capa ' + (i + 1)))} enCurso={pend === 'capa' + i} estadoPill={pillFotos(c.fotos.length, c.producto)}>
       <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}><div style={{ flex: 2 }}><Lbl>Producto / esquema de la capa</Lbl><input value={c.producto || ''} onChange={e => setCapa(i, 'producto', e.target.value)} style={inp} placeholder="Ej. REZINC" /></div><div style={{ flex: 1 }}><Lbl>Espesor</Lbl><input value={c.solicitado || ''} onChange={e => setCapa(i, 'solicitado', e.target.value)} style={inp} placeholder="2 a 3 mils" /></div></div>
       <SelHora obj={c} onSet={(k, v) => setCapa(i, k, v)} />
+      <div style={{ background: '#FAFBFC', border: '1px solid ' + T.fog2, borderRadius: 10, padding: 10, marginBottom: 10 }}>
+        <Lbl>Condiciones ambientales antes de esta capa (por si acaso)</Lbl>
+        <Lecturas obj={c.ambiental} onSet={(k, v) => setCapaAmb(i, k, v)} leyendo={leyendo === 'capaAmb' + i} onReLeer={reLeer('capaAmb' + i, c.ambiental.fotos, (e, f) => ({ ...e, capas: e.capas.map((x, j) => j === i ? { ...x, ambiental: f(x.ambiental).bloque } : x) }))} />
+        <Fotos movil={movil} subiendo={subiendo} onSubir={subir} onQuitar={quitar} reg={reg} clave={'capaAmb' + i} etiqueta={'Ambiental ' + (i === 0 ? 'primera capa' : i === 1 ? 'segunda capa' : 'capa ' + (i + 1))} max={4} fotos={c.ambiental.fotos} modoFn={modoDe(c)} leerIA={(e, f) => ({ ...e, capas: e.capas.map((x, j) => j === i ? { ...x, ambiental: f(x.ambiental).bloque } : x) })} poner={(e, n) => ({ ...e, capas: e.capas.map((x, j) => j === i ? { ...x, ambiental: { ...x.ambiental, fotos: [...x.ambiental.fotos, ...n] } } : x) })} sacar={(e, f) => ({ ...e, capas: e.capas.map((x, j) => j === i ? { ...x, ambiental: { ...x.ambiental, fotos: x.ambiental.fotos.filter(y => y.path !== f.path) } } : x) })} />
+      </div>
       <Fotos movil={movil} subiendo={subiendo} onSubir={subir} onQuitar={quitar} reg={reg} clave={'capa' + i} etiqueta={i === 0 ? 'Primera capa' : i === 1 ? 'Segunda capa' : 'Capa ' + (i + 1)} fotos={c.fotos} modoFn={modoDe(c)} poner={(e, n) => ({ ...e, capas: e.capas.map((x, j) => j === i ? { ...x, fotos: [...x.fotos, ...n], fecha: x.fecha || n[0].fecha, hora: x.hora || n[0].hora } : x) })} sacar={(e, f) => ({ ...e, capas: e.capas.map((x, j) => j === i ? { ...x, fotos: x.fotos.filter(y => y.path !== f.path) } : x) })} />
       {i > 0 && <button type="button" onClick={() => delCapa(i)} style={{ marginTop: 8, border: 'none', background: 'none', color: T.r, fontSize: 12, cursor: 'pointer', fontFamily: 'inherit', fontWeight: 600 }}>Quitar esta capa</button>}
     </Etapa>))}
@@ -218,7 +235,7 @@ return (<div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: '
 </div>)
 }
 
-function Fotos({ clave, fotos, poner, sacar, modoFn, etiqueta, accept = 'image/*', max = 12, movil, subiendo, onSubir, onQuitar, reg }) {
+function Fotos({ clave, fotos, poner, sacar, modoFn, etiqueta, accept = 'image/*', max = 12, movil, subiendo, onSubir, onQuitar, reg, leerIA = null }) {
   const refCam = useRef(null), refGal = useRef(null)
   return (<div>
     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -230,8 +247,8 @@ function Fotos({ clave, fotos, poner, sacar, modoFn, etiqueta, accept = 'image/*
       </div>))}
       {fotos.length < max && <>
         <button type="button" disabled={subiendo === clave} onClick={() => refGal.current && refGal.current.click()} style={{ width: movil ? 88 : 104, height: movil ? 70 : 80, border: '2px dashed #CBD2DA', borderRadius: 8, background: '#FAFBFC', color: T.ts, fontSize: 11, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 2 }}>{subiendo === clave ? 'Subiendo…' : <><ImageIcon size={18} color={T.o} />Galería</>}</button>
-        <input ref={refGal} type="file" accept={accept} multiple style={{ display: 'none' }} onChange={e => { onSubir(clave, e.target.files, { poner, modoFn }); e.target.value = '' }} />
-        <input ref={refCam} type="file" accept="image/*" capture="environment" style={{ display: 'none' }} onChange={e => { onSubir(clave, e.target.files, { poner, modoFn }); e.target.value = '' }} />
+        <input ref={refGal} type="file" accept={accept} multiple style={{ display: 'none' }} onChange={e => { onSubir(clave, e.target.files, { poner, modoFn, leerIA }); e.target.value = '' }} />
+        <input ref={refCam} type="file" accept="image/*" capture="environment" style={{ display: 'none' }} onChange={e => { onSubir(clave, e.target.files, { poner, modoFn, leerIA }); e.target.value = '' }} />
       </>}
     </div>
     {fotos.length < max && accept === 'image/*' && <button type="button" disabled={subiendo === clave} onClick={() => refCam.current && refCam.current.click()} style={{ marginTop: 10, width: '100%', border: 'none', background: T.o, color: '#fff', fontWeight: 800, fontSize: 14, padding: 13, borderRadius: 12, cursor: 'pointer', fontFamily: 'inherit', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}><Camera size={18} /> {subiendo === clave ? 'Subiendo…' : 'Tomar foto · ' + etiqueta.toLowerCase()}</button>}
@@ -243,6 +260,18 @@ return (<div style={{ border: '1px solid ' + (enCurso ? T.o : T.line), borderRad
   <button type="button" onClick={() => onToggle(clave)} style={{ width: '100%', display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '11px 12px', border: 'none', background: enCurso ? '#FFFAF6' : '#FAFBFC', cursor: 'pointer', fontFamily: 'inherit', fontWeight: 700, fontSize: 13.5, color: T.t, textAlign: 'left' }}><span>{titulo}</span><span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>{estadoPill}{abiertas[clave] ? <ChevronUp size={15} color={T.tf} /> : <ChevronDown size={15} color={T.tf} />}</span></button>
   {abiertas[clave] && <div style={{ padding: '10px 12px', borderTop: '1px solid ' + T.fog }}>{children}</div>}
 </div>)
+}
+
+// Humedad, T° ambiente, T° pieza y punto de rocío. Si vinieron de la IA quedan marcados hasta que alguien los confirme.
+function Lecturas({ obj = {}, onSet, leyendo, onReLeer }) {
+  const ia = obj.leido === 'ia' && !obj.revisado
+  const campo = (k, lbl) => <div style={{ flex: 1, minWidth: 70 }}><Lbl>{lbl}</Lbl><input value={obj[k] || ''} onChange={e => onSet(k, e.target.value)} style={{ ...inp, borderColor: ia && obj[k] ? T.o : T.line, background: ia && obj[k] ? '#FFFAF6' : '#fff' }} inputMode="decimal" placeholder="—" /></div>
+  return (<div style={{ marginBottom: 8 }}>
+    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>{campo('humedad', '% Humedad')}{campo('tAmbiente', 'T° amb.')}{campo('tPieza', 'T° pieza')}{campo('ptoRocio', 'Pto. rocío')}</div>
+    {leyendo ? <div style={{ fontSize: 12, color: T.od, marginTop: 6, display: 'flex', alignItems: 'center', gap: 6 }}><Sparkles size={14} /> Leyendo la foto del instrumento con IA…</div>
+      : ia ? <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 6, fontSize: 12 }}><span style={{ color: T.od, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 4 }}><Sparkles size={13} /> Leído de la foto{obj.lecturaIA && obj.lecturaIA.confianza !== 'alta' ? ' (revisar con cuidado)' : ''}: ¿está bien?</span><button type="button" onClick={() => onSet('revisado', true)} style={{ border: '1px solid ' + T.g, background: T.gs, color: '#146C40', borderRadius: 999, padding: '3px 10px', fontSize: 12, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }}>✓ Correcto</button><button type="button" onClick={onReLeer} style={{ border: '1px solid ' + T.line, background: '#fff', color: T.ts, borderRadius: 999, padding: '3px 10px', fontSize: 12, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }}>Leer de nuevo</button></div>
+      : <div style={{ fontSize: 11.5, color: T.tf, marginTop: 4 }}>{obj.leido === 'ia' ? 'Valores leídos de la foto y confirmados. ' : ''}Al subir la foto del instrumento, la IA llena estos valores sola; también se pueden escribir a mano.{(obj.fotos || []).length && !obj.leido ? <> <button type="button" onClick={onReLeer} style={{ border: 'none', background: 'none', color: T.b, cursor: 'pointer', fontFamily: 'inherit', fontSize: 11.5, padding: 0, fontWeight: 700 }}>Leer la foto con IA</button></> : null}</div>}
+  </div>)
 }
 
 function primeraPendiente(e) {
