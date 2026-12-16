@@ -1584,7 +1584,7 @@ function migrarMo(guardado) {
 }
 
 // ================= MÓDULO PRINCIPAL =================
-export default function ManoObraModule({ esGerencia, editaRegistros = false, otsDisponibles = [], usuario = 'supervisor@serein.cl', areas = ['Santa Rosa', 'Istria', 'Proyectos'], mo: moExt, setMo: setMoExt }) {
+export default function ManoObraModule({ esGerencia, editaRegistros = false, veFichas = false, soloFichas = false, otsDisponibles = [], usuario = 'supervisor@serein.cl', areas = ['Santa Rosa', 'Istria', 'Proyectos'], mo: moExt, setMo: setMoExt }) {
   const [moInt, setMoInt] = useState(MO_SEED)
   const moRaw = moExt ?? moInt
   // Normaliza: si los datos guardados son de una versión anterior, se usa la nómina real al vuelo.
@@ -1610,13 +1610,17 @@ export default function ManoObraModule({ esGerencia, editaRegistros = false, ots
     { id: 'nomina', label: 'Nómina / Valores', icono: <Table2 size={13} /> },
     { id: 'informes', label: 'Informes', icono: <Download size={13} /> },
     { id: 'fichas', label: 'Fichas de ingreso', icono: <FileText size={13} /> },
+  ] : soloFichas ? [
+    // Permiso FICHAS_INGRESO sin el módulo Asistencia: solo ve las fichas.
+    { id: 'fichas', label: 'Fichas de ingreso', icono: <FileText size={13} /> },
   ] : [
     { id: 'registro', label: 'Registro diario', icono: <CalendarDays size={13} /> },
     { id: 'hex', label: 'Extras', icono: <Clock3 size={13} /> },
     { id: 'lista', label: puedeEditarTodo ? 'Todos los registros' : 'Mis registros', icono: <Users size={13} /> },
     { id: 'trabajadores', label: 'Trabajadores', icono: <Users size={13} /> },
+    ...(veFichas ? [{ id: 'fichas', label: 'Fichas de ingreso', icono: <FileText size={13} /> }] : []),
   ]
-  const [tab, setTab] = useState('registro')
+  const [tab, setTab] = useState(soloFichas ? 'fichas' : 'registro')
 
   return (
     <div>
@@ -1629,7 +1633,7 @@ export default function ManoObraModule({ esGerencia, editaRegistros = false, ots
       {tab === 'resumen' && esGerencia && <ResumenMensual mo={mo} setMo={setMo} otsDisponibles={otsDisponibles} />}
       {tab === 'nomina' && esGerencia && <NominaMO mo={mo} setMo={setMo} />}
       {tab === 'informes' && esGerencia && <Informes mo={mo} />}
-      {tab === 'fichas' && esGerencia && <FichasIngresoCyE trabajadores={mo.trabajadores || []} usuario={usuario} />}
+      {tab === 'fichas' && (esGerencia || veFichas) && <FichasIngresoCyE trabajadores={mo.trabajadores || []} usuario={usuario} />}
     </div>
   )
 }
