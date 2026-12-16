@@ -199,6 +199,9 @@ export default function Dashboard({ perfil, email, onLogout }) {
   const tieneProyectos = areasUsuario.includes('Proyectos')
   const areasOT = areasUsuario.filter(a => a === 'Santa Rosa' || a === 'Istria')
   const puedeVer = code => modulosPerfil ? modulosPerfil.includes(code) : esGerencia
+  // Fichas de ingreso (CyE): Gerencia siempre; el resto solo si en Usuarios le
+  // marcaron FICHAS_INGRESO. La base aplica la misma regla (puede_fichas_cye()).
+  const veFichasCyE = esGerencia || !!(modulosPerfil && modulosPerfil.includes('FICHAS_INGRESO'))
   // Cada usuario ve en paralelo las OT de su área asignada
   const EMAIL_AREA = { 'joce@sereinspa.com': 'Santa Rosa', 'jose@sereinspa.com': 'Santa Rosa', 'produccion@sereinspa.com': 'Istria', 'mario@sereinspa.com': 'Proyectos' }
   const _email = (email || '').toLowerCase()
@@ -248,7 +251,7 @@ export default function Dashboard({ perfil, email, onLogout }) {
   // perfil.ocultar_inventario es la excepcion explicita para un perfil que
   // de verdad no debe ver nada mas que su lista (default false, no cambia
   // nada para nadie que no tenga esta columna en true).
-  if (modulosPerfil) tabs = ORDEN_MODULOS.filter(c => (c === 'INVENTARIO' && !perfil.ocultar_inventario) || modulosPerfil.includes(c))
+  if (modulosPerfil) tabs = ORDEN_MODULOS.filter(c => (c === 'INVENTARIO' && !perfil.ocultar_inventario) || modulosPerfil.includes(c) || (c === 'ASISTENCIA' && veFichasCyE))
   // Usuarios y permisos: solo Administración, o a quien ella le marque USUARIOS
   // en su lista de módulos (la función de servidor aplica la misma regla).
   const gestionaUsuarios = _email === 'administracion@sereinspa.com' || !!(modulosPerfil && modulosPerfil.includes('USUARIOS'))
@@ -1064,6 +1067,8 @@ export default function Dashboard({ perfil, email, onLogout }) {
           <ManoObraModule
             esGerencia={esGerencia && !sinValores.includes('ASISTENCIA')}
             editaRegistros={editaAsistenciaSinValores}
+            veFichas={veFichasCyE}
+            soloFichas={veFichasCyE && !esGerencia && !puedeVer('ASISTENCIA')}
             otsDisponibles={otsVigentes.map(o => o.numero)}
             usuario={email}
             mo={mo} setMo={setMo}
