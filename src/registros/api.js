@@ -63,3 +63,13 @@ export function todasLasFotos(etapas) {
     ...(e.certificados || []),
   ]
 }
+
+// Le pasa la foto del instrumento a la IA (función leer-ambiental) y devuelve {humedad, tAmbiente, tPieza, ptoRocio, hora, confianza, notas}.
+export async function leerAmbiental(file) {
+  const blob = await comprimir(file, 1600)
+  const base64 = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = no; r.readAsDataURL(blob) })
+  const { data, error } = await supabase.functions.invoke('leer-ambiental', { body: { archivos: [{ base64, mimeType: blob.type || 'image/jpeg', filename: file.name || 'ambiental.jpg' }] } })
+  if (error) throw error
+  if (!data || !data.ok) throw new Error((data && data.error) || 'La IA no pudo leer la foto.')
+  return data.datos
+}
