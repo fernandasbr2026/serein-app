@@ -75,6 +75,11 @@ export function fusionarOts(baseStr, otroStr) {
 // los abonos o el monto que otra persona acababa de ingresar. Ahora se compara con `base` (lo último que
 // esta sesión tuvo sincronizado): solo se suben los CAMPOS que esta sesión cambió de verdad; todo lo demás
 // se toma de la nube. Devuelve el JSON fusionado, o null si es igual a lo local.
+export function protocolosSospechosos(local, base) {
+  if (!Array.isArray(base) || base.length < 2) return false
+  if (!Array.isArray(local) || local.length === 0) return true
+  return base.length - local.length >= 3
+}
 export function fusionarOts3(baseStr, localStr, nubeStr) {
   try {
     const base = JSON.parse(baseStr), local = JSON.parse(localStr), nube = JSON.parse(nubeStr)
@@ -93,7 +98,15 @@ export function fusionarOts3(baseStr, localStr, nubeStr) {
       if (sl === s(b)) return n              // esta sesión no la tocó: vale la de la nube
       const r = { ...n }
       new Set([...Object.keys(l), ...Object.keys(b)]).forEach(k => {
-        if (s(l[k]) !== s(b[k])) { if (k in l) r[k] = l[k]; else delete r[k] }
+        if (s(l[k]) === s(b[k])) return
+        // Un campo que la pantalla no trae pero la base sí NO es un borrado: es una copia atrasada de la OT
+        // (así desaparecieron los 21 protocolos de la OT-995 el 2026-12-15: la OT llegó sin la llave
+        // `protocolos` y acá se borraba de la nube). Se conserva lo de la nube.
+        if (!(k in l)) return
+        // Lo mismo si los protocolos llegan vaciados o con 3 o más menos de golpe: en el ERP se borran de a
+        // uno, perderlos todos juntos solo pasa con una pantalla atrasada. (La base tiene la misma regla.)
+        if (k === 'protocolos' && protocolosSospechosos(l[k], b[k])) return
+        r[k] = l[k]
       })
       return r
     })
