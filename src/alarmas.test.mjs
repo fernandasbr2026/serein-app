@@ -1,0 +1,62 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { ocsSinFacturaProveedor, pagosProveedorPorVencer, cobrosPorVencer, textoAvisoCobro, resumenAlarmas, formaPagoOC, textoCondicionOC, vencimientoOC, saldoCobroDe } from './alarmas.js'
+
+const HOY = '2026-12-17'
+const ocs = [
+  { id: 'a', numero: '600', proveedor: 'Sherwin', fecha: '2026-12-01', neto: 1000000, plazo: 30, vencimiento: '2026-12-31', estadoPago: 'Pendiente', facturas: [] },           // crédito, vence en 14 días, sin factura
+  { id: 'b', numero: '601', proveedor: 'Granallas', fecha: '2026-11-01', neto: 500000, plazo: 30, vencimiento: '2026-12-01', estadoPago: 'Pendiente', facturas: [{ folio: '88', neto: 500000 }] }, // vencida, con factura
+  { id: 'c', numero: '602', proveedor: 'Ferretería', fecha: '2026-12-15', neto: 20000, plazo: 0, estadoPago: 'Pendiente', facturas: [] },                                       // contado, reciente
+  { id: 'd', numero: '603', proveedor: 'Transporte', fecha: '2026-12-01', neto: 300000, formaPago: 'credito', plazo: 60, vencimiento: '2027-01-30', estadoPago: 'Pendiente', facturas: [] }, // crédito, vence en 44 días
+  { id: 'e', numero: '604', proveedor: 'Pagada', fecha: '2026-11-01', neto: 300000, plazo: 30, vencimiento: '2026-12-01', estadoPago: 'Pagada', facturas: [] },
+  { id: 'f', numero: '605', proveedor: 'Anulada', fecha: '2026-11-01', neto: 300000, plazo: 30, estadoPago: 'Anulada', facturas: [] },
+]
+
+test('condición de pago: plazo 0 = contado; formaPago manda; vencimiento coherente', () => {
+  assert.equal(formaPagoOC(ocs[2]), 'contado'); assert.equal(textoCondicionOC(ocs[2]), 'CONTADO')
+  assert.equal(formaPagoOC(ocs[0]), 'credito'); assert.equal(textoCondicionOC(ocs[0]), 'CREDITO 30 DIAS')
+  assert.equal(formaPagoOC({ formaPago: 'contado', plazo: 30 }), 'contado')
+  assert.equal(vencimientoOC({ fecha: '2026-12-01', plazo: 0 }), '2026-12-01')
+  assert.equal(vencimientoOC({ fecha: '2026-12-01', plazo: 30 }), '2026-12-31')
+})
+
+test('OC sin factura del proveedor: solo las de 7+ días, con monto, no anuladas', () => {
+  const r = ocsSinFacturaProveedor(ocs, { hoy: HOY })
+  assert.deepEqual(r.map(x => x.oc.numero), ['600', '603'])
+  assert.equal(r[0].diasDesdeEmision, 16)
+})
+
+test('pagos a proveedores por vencer: crédito, sin pagar, dentro de 15 días o vencidas', () => {
+  const r = pagosProveedorPorVencer(ocs, { hoy: HOY })
+  assert.deepEqual(r.map(x => [x.oc.numero, x.dias, x.conFactura]), [['601', -16, true], ['600', 14, false]])
+  assert.equal(r[1].total, 1190000)
+})
+
+const facturas = { 'Istria': [
+  { id: 1, numero: '1001', cliente: 'KRONOS', ot: 'OT-995', oc: '4500', fecha_emision: '2026-11-20', vencimiento: '2026-12-20', neto: 1000000, monto: 1190000, estado: 'Pendiente', abonos: [] },
+  { id: 2, numero: '1002', cliente: 'VIMAN', fecha_emision: '2026-11-01', vencimiento: '2026-12-01', neto: 100000, monto: 119000, estado: 'Factoring', factoringId: 'f1' },
+  { id: 3, numero: '1003', cliente: 'X', fecha_emision: '2026-11-01', vencimiento: '2026-12-05', neto: 100000, monto: 119000, estado: 'Pagado' },
+  { id: 4, numero: '1004', cliente: 'Y', fecha_emision: '2026-12-01', vencimiento: '2027-02-01', neto: 100000, monto: 119000, estado: 'Pendiente' },
+  { id: 5, numero: '1005', cliente: 'Z', fecha_emision: '2026-11-01', vencimiento: '2026-12-10', neto: 100000, monto: 119000, estado: 'Pendiente', abonos: [{ monto: 119000 }] },
+] }
+
+test('cobros por vencer: saldo pendiente, ventana de 15 días, factoring incluido, pagadas y abonadas fuera', () => {
+  const r = cobrosPorVencer(facturas, { hoy: HOY })
+  assert.deepEqual(r.map(x => [x.factura.numero, x.dias, x.factoring]), [['1002', -16, true], ['1001', 3, false]])
+  assert.equal(saldoCobroDe(facturas.Istria[4]), 0)
+})
+
+test('texto del aviso al cliente', () => {
+  const t = textoAvisoCobro(facturas.Istria[0], { hoy: HOY })
+  assert.match(t.asunto, /Factura N° 1001 por vencer/)
+  assert.match(t.cuerpo, /vence el 20\/12\/2026 \(en 3 días\)/); assert.match(t.cuerpo, /\$1\.190\.000/); assert.match(t.cuerpo, /OC 4500/)
+  const v = textoAvisoCobro(facturas.Istria[1], { hoy: HOY })
+  assert.match(v.asunto, /vencida/); assert.match(v.cuerpo, /hace 16 días/); assert.match(v.cuerpo, /cedida a factoring/)
+})
+
+test('resumen', () => {
+  const r = resumenAlarmas({ ocs, facturas, hoy: HOY })
+  assert.equal(r.hay, true); assert.equal(r.pagosVencidos.length, 1); assert.equal(r.pagosPorVencer.length, 1)
+  assert.equal(r.cobrosVencidos.length, 1); assert.equal(r.cobrosPorVencer.length, 1); assert.equal(r.sinFactura.length, 2)
+  assert.equal(resumenAlarmas({ hoy: HOY }).hay, false)
+})
