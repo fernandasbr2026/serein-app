@@ -45,6 +45,8 @@ const UsuariosModule = lazy(() => import('./UsuariosModule.jsx'))
 const RevisionContableModule = lazy(() => import('./RevisionContableModule.jsx'))
 const InventarioModule = lazy(() => import('./InventarioModule.jsx'))
 const CubicacionesModule = lazy(() => import('./cubicaciones/CubicacionesModule.jsx'))
+const RegistrosFotograficosModule = lazy(() => import('./registros/RegistrosFotograficosModule.jsx'))
+import VisorFotos from './VisorFotos.jsx'
 const CargandoModulo = () => <div style={{ padding: 28, color: '#6B7580', fontSize: 13 }}>Cargando módulo…</div>
 // Paleta reskineada a la identidad Serein 2026 — mismas claves, solo cambian los valores hex.
 const C = { azul: SEREIN.ink, teal: '#0E7A8F', ambar: SEREIN.orange, rojo: SEREIN.red, verde: SEREIN.green, carbon: SEREIN.text, niebla: SEREIN.fog }
@@ -208,7 +210,7 @@ export default function Dashboard({ perfil, email, onLogout }) {
   const areasOTUsuario = veTodasLasOT
     ? ['Santa Rosa', 'Istria', 'Proyectos']
     : [...new Set([...areasUsuario.filter(a => ['Santa Rosa', 'Istria', 'Proyectos'].includes(a)), ...(areaPorEmail ? [areaPorEmail] : [])])]
-  let tabs = esSupervisor ? [...(areasOTUsuario.length > 0 ? ['GESTION_OT'] : []), 'CUBICACIONES', 'PRODUCCION', 'COMPRAS_OP', 'LIBRO_COMPRAS', 'ASISTENCIA'] : [
+  let tabs = esSupervisor ? [...(areasOTUsuario.length > 0 ? ['GESTION_OT'] : []), 'CUBICACIONES', 'REGISTROS_FOTOS', 'PRODUCCION', 'COMPRAS_OP', 'LIBRO_COMPRAS', 'ASISTENCIA'] : [
     ...(esGerencia ? ['TODAS'] : []),
     'ORGANIGRAMA',
     'CRM',
@@ -230,7 +232,7 @@ export default function Dashboard({ perfil, email, onLogout }) {
     ...(esGerencia ? ['CORREOS'] : []),
     'COTIZADOR',
     ...(areasOTUsuario.length > 0 ? ['GESTION_OT'] : []),
-    ...(areasOTUsuario.length > 0 || esGerencia ? ['CUBICACIONES'] : []),
+    ...(areasOTUsuario.length > 0 || esGerencia ? ['CUBICACIONES', 'REGISTROS_FOTOS'] : []),
     ...(esGerencia ? ['COMPRAS_OP'] : []),
     ...(areasOT.length > 0 || esGerencia ? ['PRODUCCION'] : []),
     'ASISTENCIA',
@@ -238,7 +240,7 @@ export default function Dashboard({ perfil, email, onLogout }) {
     'INVENTARIO',
     ...(esGerencia ? ['PARAMETROS'] : []),
   ]
-  const ORDEN_MODULOS = ['TODAS', 'ORGANIGRAMA', 'CRM', 'ASESOR', 'Santa Rosa', 'Istria', 'GESTION_PROYECTOS', 'CALENDARIO_PAGOS', 'FINANZAS', 'ORDENES_COMPRA', 'PAGOS', 'LIBRO_COMPRAS', 'LIBRO_VENTAS', 'REVISION_CONTABLE', 'CARTOLAS_BANCARIAS', 'TRAZABILIDAD', 'AVANCE', 'CORREOS', 'COTIZADOR', 'CLIENTES', 'CREDITO', 'CONTACTOS', 'COMPRAS_OP', 'PRODUCCION', 'GESTION_OT', 'CUBICACIONES', 'ASISTENCIA', 'INVENTARIO', 'PARAMETROS', 'USUARIOS']
+  const ORDEN_MODULOS = ['TODAS', 'ORGANIGRAMA', 'CRM', 'ASESOR', 'Santa Rosa', 'Istria', 'GESTION_PROYECTOS', 'CALENDARIO_PAGOS', 'FINANZAS', 'ORDENES_COMPRA', 'PAGOS', 'LIBRO_COMPRAS', 'LIBRO_VENTAS', 'REVISION_CONTABLE', 'CARTOLAS_BANCARIAS', 'TRAZABILIDAD', 'AVANCE', 'CORREOS', 'COTIZADOR', 'CLIENTES', 'CREDITO', 'CONTACTOS', 'COMPRAS_OP', 'PRODUCCION', 'GESTION_OT', 'CUBICACIONES', 'REGISTROS_FOTOS', 'ASISTENCIA', 'INVENTARIO', 'PARAMETROS', 'USUARIOS']
   // INVENTARIO se agrega siempre para los perfiles con lista blanca de
   // modulos (varios supervisores lo necesitan aunque no este en su lista) —
   // perfil.ocultar_inventario es la excepcion explicita para un perfil que
@@ -917,10 +919,11 @@ export default function Dashboard({ perfil, email, onLogout }) {
     )
   }
 
-  const nombreTab = t => t === 'ASESOR' ? 'Asesor IA' : t === 'TODAS' ? 'Consolidado' : t === 'ORGANIGRAMA' ? '🗂️ Organigrama' : t === 'CRM' ? '📞 CRM' : t === 'GESTION_PROYECTOS' ? 'Proyectos' : t === 'GESTION_OT' ? '🔧 Órdenes de Trabajo' : t === 'ASISTENCIA' ? '👷 Asistencia' : t === 'FINANZAS' ? '💰 Finanzas' : t === 'CALENDARIO_PAGOS' ? '🗓️ Pagos' : t === 'PAGOS' ? '💵 Proveedores y Pagos' : t === 'ORDENES_COMPRA' ? '🧾 Órdenes de Compra' : t === 'TRAZABILIDAD' ? '🔗 Trazabilidad y Alertas' : t === 'AVANCE' ? '🏗️ Avance de obra' : t === 'INVENTARIO' ? '📦 Inventario' : t === 'PARAMETROS' ? '🧮 Parámetros' : t === 'CLIENTES' ? '🏢 Resumen ventas por cliente' : t === 'CONTACTOS' ? '📇 Clientes y Proveedores' : t === 'COTIZADOR' ? '📋 Cotizaciones' : t === 'PRODUCCION' ? '🏭 Producción' : t === 'COMPRAS_OP' ? '🛒 Compras Operativas' : t === 'LIBRO_COMPRAS' ? 'Libro de Compras' : t === 'LIBRO_VENTAS' ? 'Libro de Ventas' : t === 'REVISION_CONTABLE' ? 'Revisión contable' : t === 'CORREOS' ? 'Correos: OC y cotizaciones' : t === 'CREDITO' ? 'Crédito de clientes' : t === 'CARTOLAS_BANCARIAS' ? 'Cartolas Bancarias' : t === 'USUARIOS' ? '👥 Usuarios y permisos' : t === 'CUBICACIONES' ? '📐 Cubicaciones' : t
+  const nombreTab = t => t === 'ASESOR' ? 'Asesor IA' : t === 'TODAS' ? 'Consolidado' : t === 'ORGANIGRAMA' ? '🗂️ Organigrama' : t === 'CRM' ? '📞 CRM' : t === 'GESTION_PROYECTOS' ? 'Proyectos' : t === 'GESTION_OT' ? '🔧 Órdenes de Trabajo' : t === 'ASISTENCIA' ? '👷 Asistencia' : t === 'FINANZAS' ? '💰 Finanzas' : t === 'CALENDARIO_PAGOS' ? '🗓️ Pagos' : t === 'PAGOS' ? '💵 Proveedores y Pagos' : t === 'ORDENES_COMPRA' ? '🧾 Órdenes de Compra' : t === 'TRAZABILIDAD' ? '🔗 Trazabilidad y Alertas' : t === 'AVANCE' ? '🏗️ Avance de obra' : t === 'INVENTARIO' ? '📦 Inventario' : t === 'PARAMETROS' ? '🧮 Parámetros' : t === 'CLIENTES' ? '🏢 Resumen ventas por cliente' : t === 'CONTACTOS' ? '📇 Clientes y Proveedores' : t === 'COTIZADOR' ? '📋 Cotizaciones' : t === 'PRODUCCION' ? '🏭 Producción' : t === 'COMPRAS_OP' ? '🛒 Compras Operativas' : t === 'LIBRO_COMPRAS' ? 'Libro de Compras' : t === 'LIBRO_VENTAS' ? 'Libro de Ventas' : t === 'REVISION_CONTABLE' ? 'Revisión contable' : t === 'CORREOS' ? 'Correos: OC y cotizaciones' : t === 'CREDITO' ? 'Crédito de clientes' : t === 'CARTOLAS_BANCARIAS' ? 'Cartolas Bancarias' : t === 'USUARIOS' ? '👥 Usuarios y permisos' : t === 'CUBICACIONES' ? '📐 Cubicaciones' : t === 'REGISTROS_FOTOS' ? '📷 Registros fotográficos' : t
 
   return (
     <>
+    <VisorFotos />
     {avisoOtAuto && avisoOtAuto.length > 0 && (
       <div role="status" style={{ position: 'fixed', right: 18, bottom: 18, zIndex: 95, background: '#1C1E21', color: '#fff', borderRadius: 12, padding: '12px 16px', boxShadow: '0 12px 32px rgba(0,0,0,.28)', maxWidth: 360, fontSize: 13 }}>
         <div style={{ fontWeight: 700, marginBottom: 4 }}>{avisoOtAuto.length === 1 ? 'Se creó 1 OT desde una orden de compra del correo' : 'Se crearon ' + avisoOtAuto.length + ' OT desde órdenes de compra del correo'}</div>
@@ -1018,6 +1021,8 @@ export default function Dashboard({ perfil, email, onLogout }) {
           <Suspense fallback={<CargandoModulo />}><CartolasBancariasModule esGerencia={esGerencia} pp={pp} proyectos={proyectos} setProyectos={setProyectos} usuarioEmail={email} /></Suspense>
         ) : areaSel === 'CUBICACIONES' && (puedeVer('CUBICACIONES') || tabs.includes('CUBICACIONES')) ? (
           <Suspense fallback={<CargandoModulo />}><CubicacionesModule key={cubicar ? cubicar.t : 'c'} ots={otsVigentes} email={email} otInicial={cubicar && !cubicar.id ? cubicar.ot : null} abrirId={cubicar ? cubicar.id : null} /></Suspense>
+        ) : areaSel === 'REGISTROS_FOTOS' && (puedeVer('REGISTROS_FOTOS') || puedeVer('CUBICACIONES') || tabs.includes('REGISTROS_FOTOS')) ? (
+          <Suspense fallback={<CargandoModulo />}><RegistrosFotograficosModule ots={otsVigentes} email={email} /></Suspense>
         ) : (areaSel === 'INVENTARIO') ? (
           <Suspense fallback={<CargandoModulo />}><InventarioModule inventario={inventario} setInventario={setInventario} movimientos={invMov} setMovimientos={setInvMov} usuario={email} /></Suspense>
         ) : areaSel === 'USUARIOS' && gestionaUsuarios ? (
