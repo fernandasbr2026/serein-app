@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import * as XLSX from 'xlsx'
 import { supabase } from './supabase.js'
+import { marcaAutomatica, facturasDeOC, otDeOC } from './ocAuto.js'
 import { SEREIN } from './theme-serein.js'
 import { Mail, FileText, Send, ClipboardCheck, Users, Download, Check, Pencil, X, Paperclip, AlertTriangle, CheckCircle2, Info, Receipt } from 'lucide-react'
 
@@ -42,7 +43,7 @@ function Tarjeta({ label, valor, ayuda, color }) {
   </div>)
 }
 
-export default function CorreosModule({ esGerencia = true, ots = [], proyectos = [] }) {
+export default function CorreosModule({ esGerencia = true, ots = [], proyectos = [], facturas = {} }) {
   const [docs, setDocs] = useState([])
   const [cargando, setCargando] = useState(true)
   const [errTabla, setErrTabla] = useState(false)
@@ -124,7 +125,7 @@ export default function CorreosModule({ esGerencia = true, ots = [], proyectos =
   // ¿La OC del cliente ya se facturó? Se guarda en el documento (facturada, factura_folio, factura_fecha) y,
   // si aún no se marcó, se busca sola en el Libro de Ventas una factura del mismo RUT con el mismo monto.
   const [ventas, setVentas] = useState([])
-  useEffect(() => { supabase.from('libro_ventas').select('id,document_number,client_rut,client_name,neto,total,emission_date,document_type,oculto').then(({ data }) => { if (data) setVentas(data.filter(v => !v.oculto && String(v.document_type || '') !== '61')) }).catch(() => {}) }, [])
+  useEffect(() => { supabase.from('libro_ventas').select('id,document_number,client_rut,client_name,neto,total,emission_date,document_type,oculto,oc').then(({ data }) => { if (data) setVentas(data.filter(v => !v.oculto && String(v.document_type || '') !== '61')) }).catch(() => {}) }, [])
   const rutDocFact = r => String(r || '').replace(/[.\s-]/g, '').toUpperCase()
   const ventaSugerida = d => {
     const rut = rutDocFact(d.rut_cliente); if (!rut) return null
@@ -133,9 +134,20 @@ export default function CorreosModule({ esGerencia = true, ots = [], proyectos =
     const cands = ventas.filter(v => rutDocFact(v.client_rut) === rut && (!desde || !v.emission_date || v.emission_date >= desde) && ((neto > 0 && Math.abs((Number(v.neto) || 0) - neto) <= Math.max(1000, neto * 0.02)) || (total > 0 && Math.abs((Number(v.total) || 0) - total) <= Math.max(1000, total * 0.02))))
     return cands.length === 1 ? cands[0] : null
   }
+  // Cruce automático (2026-12-16): la OC se busca por número en las facturas de Santa Rosa / Istria / Proyectos y en el
+  // Libro de Ventas; si aparece, se marca sola (factura_auto) y queda guardado. «Quitar» deja factura_quitada para no insistir.
+  const cruzadas = React.useRef(new Set())
+  useEffect(() => {
+    if (!docs.length) return
+    const pendientes = []
+    docs.forEach(d => { if (cruzadas.current.has(d.id)) return; const m = marcaAutomatica(d, facturas, ventas); if (m) { cruzadas.current.add(d.id); pendientes.push([d.id, m]) } })
+    if (!pendientes.length) return
+    setDocs(ds => ds.map(d => { const x = pendientes.find(([id]) => id === d.id); return x ? { ...d, ...x[1] } : d }))
+    ;(async () => { for (const [id, m] of pendientes.slice(0, 60)) { try { await supabase.from('correo_documentos').update({ ...m, actualizado_en: new Date().toISOString() }).eq('id', id) } catch (e) {} } })()
+  }, [docs, facturas, ventas])
   const [editFact, setEditFact] = useState(null) // { id, folio, fecha }
-  const marcarFacturada = (d, folio, fecha) => actualizar(d.id, { facturada: true, factura_folio: folio || null, factura_fecha: fecha || null })
-  const quitarFacturada = d => actualizar(d.id, { facturada: false, factura_folio: null, factura_fecha: null })
+  const marcarFacturada = (d, folio, fecha) => actualizar(d.id, { facturada: true, factura_folio: folio || null, factura_fecha: fecha || null, factura_auto: false, factura_origen: null, factura_quitada: false })
+  const quitarFacturada = d => actualizar(d.id, { facturada: false, factura_folio: null, factura_fecha: null, factura_auto: false, factura_origen: null, factura_quitada: true })
   const celdaFactura = d => {
     if (editFact && editFact.id === d.id) return (<div style={{ display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' }}>
       <input autoFocus value={editFact.folio} onChange={e => setEditFact({ ...editFact, folio: e.target.value })} placeholder="N° factura" style={{ width: 90, padding: '4px 6px', border: '1px solid ' + C.line, borderRadius: 6, fontSize: 12 }} />
@@ -143,12 +155,21 @@ export default function CorreosModule({ esGerencia = true, ots = [], proyectos =
       <button onClick={() => { marcarFacturada(d, editFact.folio.trim(), editFact.fecha); setEditFact(null) }} style={btnMini(C.verde)}><Check size={12} />Guardar</button>
       <button onClick={() => setEditFact(null)} style={btnMini(C.soft)}><X size={12} /></button>
     </div>)
-    if (d.facturada) return (<div style={{ display: 'flex', gap: 4, alignItems: 'center' }}><Pill color={C.verde} bg={SEREIN.greenSoft}><CheckCircle2 size={11} />Facturada{d.factura_folio ? ' · F ' + d.factura_folio : ''}{d.factura_fecha ? ' · ' + fmtF(d.factura_fecha) : ''}</Pill><button onClick={() => setEditFact({ id: d.id, folio: d.factura_folio || '', fecha: d.factura_fecha || '' })} title="Corregir número o fecha" style={btnMini(C.soft)}><Pencil size={11} /></button><button onClick={quitarFacturada.bind(null, d)} title="Marcar como no facturada" style={btnMini(C.soft)}><X size={11} /></button></div>)
+    if (d.facturada) return (<div style={{ display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' }}><Pill color={C.verde} bg={SEREIN.greenSoft}><CheckCircle2 size={11} />Facturada{d.factura_folio ? ' · F ' + d.factura_folio : ''}{d.factura_fecha ? ' · ' + fmtF(d.factura_fecha) : ''}{d.factura_origen ? ' · ' + d.factura_origen : ''}</Pill>{d.factura_auto ? <Pill color={C.soft} bg="#EEF1F4">auto</Pill> : null}<button onClick={() => setEditFact({ id: d.id, folio: d.factura_folio || '', fecha: d.factura_fecha || '' })} title="Corregir número o fecha" style={btnMini(C.soft)}><Pencil size={11} /></button><button onClick={quitarFacturada.bind(null, d)} title="Marcar como no facturada" style={btnMini(C.soft)}><X size={11} /></button></div>)
     const v = ventaSugerida(d)
     if (v) return (<div style={{ display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' }}><Pill color={C.teal || '#0E7A8F'} bg="#E3F3F6">¿F {v.document_number} del {fmtF(v.emission_date)}?</Pill><button onClick={() => marcarFacturada(d, String(v.document_number), v.emission_date)} title="Sí, esa es la factura de esta OC" style={btnMini(C.verde)}><Check size={12} />Sí</button><button onClick={() => setEditFact({ id: d.id, folio: '', fecha: '' })} title="Es otra: escribir el número" style={btnMini(C.soft)}>Otra</button></div>)
     return (<div style={{ display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' }}><Pill color={C.ambar} bg={SEREIN.orangeSoft}>Sin facturar</Pill><button onClick={() => setEditFact({ id: d.id, folio: '', fecha: new Date().toISOString().slice(0, 10) })} title="Ya se facturó: anotar el número" style={btnMini(C.ink)}><Receipt size={12} />Facturada</button></div>)
   }
 
+  // ¿Qué OT o proyecto tiene esta OC? Primero lo que anotó la creación automática (ot_numero), si no, por el número de OC.
+  const celdaOT = d => {
+    if (d.estado === 'descartado') return '—'
+    const enErpYa = otDeOC(d, ots, proyectos)
+    if (enErpYa) return (<span style={{ display: 'inline-flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' }}><Pill color="#2B5FB3" bg="#EAF1FB">{enErpYa.numero}</Pill>{enErpYa.porRevisar ? <Pill color={C.ambar} bg={SEREIN.orangeSoft}>creada automática · por revisar</Pill> : null}</span>)
+    if (d.ot_numero && !/^pendiente:/.test(d.ot_numero)) return <Pill color="#2B5FB3" bg="#EAF1FB">{d.ot_numero}</Pill>
+    if (d.ot_omitir) return <Pill color={C.soft} bg="#EEF1F4" >sin OT (descartada)</Pill>
+    return <span style={{ color: C.faint }}>—</span>
+  }
   const actualizar = async (id, cambios) => {
     const nuevo = { ...cambios, actualizado_en: new Date().toISOString() }
     setDocs(ds => ds.map(d => d.id === id ? { ...d, ...nuevo } : d))
@@ -236,6 +257,7 @@ export default function CorreosModule({ esGerencia = true, ots = [], proyectos =
         <Tarjeta label="Cotizaciones enviadas" valor={cots.length} ayuda={nCot30 + ' en los últimos 30 días'} />
         <Tarjeta label="Por revisar" valor={porRevisar.length} color={porRevisar.length ? C.ambar : C.verde} ayuda={porRevisar.length ? 'La IA dudó: confírmalas o corrígelas' : 'Todo leído con claridad'} />
         <Tarjeta label="Cotizaciones sin OC" valor={cotSinOc.length} color={cotSinOc.length ? C.rojo : C.verde} ayuda="Enviadas y aún sin orden de compra asociada" />
+        <Tarjeta label="OT creadas desde OC" valor={ocs.filter(d => d.ot_creada_en).length} color="#2B5FB3" ayuda={(() => { const h = Date.now() - 7 * 86400000; const n = ocs.filter(d => d.ot_creada_en && Date.parse(d.ot_creada_en) >= h).length; const r = ocs.filter(d => { const o = otDeOC(d, ots, proyectos); return o && o.porRevisar }).length; return n + ' esta semana' + (r ? ' · ' + r + ' por revisar en Órdenes de trabajo' : '') })()} />
         <Tarjeta label="OC sin facturar" valor={ocs.filter(d => !d.facturada).length} color={ocs.some(d => !d.facturada) ? C.ambar : C.verde} ayuda={ocs.filter(d => d.facturada).length + ' ya facturadas · anota el número de factura en la columna «Facturada»'} />
       </div>
 
@@ -266,7 +288,7 @@ export default function CorreosModule({ esGerencia = true, ots = [], proyectos =
                 <th style={th}>Fecha</th><th style={th}>Cliente</th>
                 {tab === 'cot' ? <th style={th}>Folio</th> : tab === 'rev' ? <th style={th}>Tipo / N°</th> : <><th style={th}>N° OC</th><th style={th}>NV cliente</th></>}
                 <th style={th}>Detalle</th><th style={{ ...th, textAlign: 'right' }}>Neto</th><th style={{ ...th, textAlign: 'right' }}>IVA</th><th style={{ ...th, textAlign: 'right' }}>Total</th>
-                {tab === 'oc' && <th style={th}>Cot. ref.</th>}{tab === 'oc' && <th style={th}>Facturada</th>}{tab === 'cot' && <th style={th}>Seguimiento</th>}
+                {tab === 'oc' && <th style={th}>Cot. ref.</th>}{tab === 'oc' && <th style={th}>Facturada</th>}{tab === 'oc' && <th style={th}>OT / Proyecto</th>}{tab === 'cot' && <th style={th}>Seguimiento</th>}
                 <th style={th}>Estado</th><th style={th}></th>
               </tr></thead>
               <tbody>
@@ -278,7 +300,7 @@ export default function CorreosModule({ esGerencia = true, ots = [], proyectos =
                     : <><td style={{ ...td, fontWeight: 700, whiteSpace: 'nowrap' }}>{d.numero_oc || '—'}</td><td style={{ ...td, whiteSpace: 'nowrap' }}>{d.nv || '—'}</td></>}
                   <td style={{ ...td, maxWidth: 280 }}><div style={{ lineHeight: 1.4 }}>{d.detalle || '—'}</div><div style={{ color: C.faint, fontSize: 11, marginTop: 2 }}>{d.asunto}{d.buzon ? ' · ' + d.buzon.split('@')[0] : ''}</div></td>
                   {montos(d)}
-                  {tab === 'oc' && <td style={td}>{d.ref_cotizacion || '—'}</td>}{tab === 'oc' && <td style={{ ...td, whiteSpace: 'nowrap' }}>{d.estado === 'descartado' ? '—' : celdaFactura(d)}</td>}
+                  {tab === 'oc' && <td style={td}>{d.ref_cotizacion || '—'}</td>}{tab === 'oc' && <td style={{ ...td, whiteSpace: 'nowrap' }}>{d.estado === 'descartado' ? '—' : celdaFactura(d)}</td>}{tab === 'oc' && <td style={{ ...td, whiteSpace: 'nowrap' }}>{celdaOT(d)}</td>}
                   {tab === 'cot' && <td style={td}>{seguimiento(d)}</td>}
                   <td style={td}>{badgeEstado(d)}</td>
                   <td style={td}>{acciones(d)}</td>

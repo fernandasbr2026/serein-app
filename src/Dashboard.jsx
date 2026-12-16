@@ -24,6 +24,7 @@ import { MO_SEED } from './ManoObraModule.jsx'
 import { PROYECTOS } from './proyectos-data.js'
 import { INVENTARIO_SEED } from './inventario-data.js'
 import { pushState, pullState, aplicarSiSeguro } from './sync.js'
+import { crearOTsAutomaticas } from './otAutomaticas.js'
 import { supabase } from './supabase.js'
 
 import { SEREIN } from './theme-serein.js'
@@ -379,6 +380,18 @@ export default function Dashboard({ perfil, email, onLogout }) {
     guardarSerein(cambiados); try { clearTimeout(window.__sereinPushT); window.__sereinPushT = setTimeout(function () { pushState() }, 800) } catch (e) {}
   }, [avances, mo, comprasOp, configCompras, fin, pp, params, clientes, contactos, facturas, cotizaciones, comisiones, ppmPct, ots, proyectos, inventario, invMov])
 
+  // OC del cliente que llegan por correo y que ninguna OT ni proyecto tiene → OT «por revisar» creada sola
+  // (otAutomaticas.js). Solo lo hace gerencia, 25 s después de entrar (cuando la nube ya se leyó) y cada 10 min.
+  const [avisoOtAuto, setAvisoOtAuto] = useState(null)
+  const refAuto = useRef({ ots, proyectos })
+  refAuto.current = { ots, proyectos }
+  useEffect(() => {
+    if (!esGerencia) return
+    const correr = () => { try { crearOTsAutomaticas({ otsActuales: refAuto.current.ots, setOts, proyectos: refAuto.current.proyectos }).then(r => { if (r && r.creadas && r.creadas.length) setAvisoOtAuto(r.creadas.map(o => o.numero + ' · ' + o.cliente)) }) } catch (e) {} }
+    const t = setTimeout(correr, 25000)
+    const iv = setInterval(correr, 10 * 60 * 1000)
+    return () => { clearTimeout(t); clearInterval(iv) }
+  }, [esGerencia])
   // Sincronizacion con lo que hacen otros usuarios, en dos capas:
   // 1) Tiempo real (Supabase Realtime): en cuanto alguien guarda algo en
   //    cualquier modulo, esta pantalla lo recibe al instante.
@@ -705,7 +718,9 @@ export default function Dashboard({ perfil, email, onLogout }) {
   const cxpTotal = gastosPend.reduce((a, g) => a + ((g.neto || 0) + (g.iva || 0)), 0) + cuotasPend.reduce((a, c) => a + (c.total || 0), 0) + porPagarDocs.reduce((a, d) => a + d.monto, 0)
   // OT en curso por facturar: OT (SR/Istria) + saldo de proyectos vs presupuesto
   const meOT = o => (o.montoCotizado > 0 ? o.montoCotizado : (o.ventas || []).reduce((x, v) => x + (v.neta || 0), 0))
-  const otEnCurso = (ots || []).filter(o => ['Cotizada', 'En ejecución', 'Terminada'].includes(o.estado)).reduce((a, o) => a + meOT(o), 0)
+  // Las OT creadas solas desde una OC (porRevisar) no cuentan en totales ni en los módulos que solo leen hasta que alguien las confirma en Órdenes de trabajo.
+  const otsVigentes = useMemo(() => (ots || []).filter(o => !o.porRevisar), [ots])
+  const otEnCurso = (otsVigentes || []).filter(o => ['Cotizada', 'En ejecución', 'Terminada'].includes(o.estado)).reduce((a, o) => a + meOT(o), 0)
   const facturadoDeP = p => (p.edps || []).reduce((a, e) => a + (e.venta || 0), 0)
   const proyPorFacturar = (proyectos || []).reduce((a, p) => a + ((p.venta_cotizada > 0) ? Math.max(0, p.venta_cotizada - facturadoDeP(p)) : 0), 0)
   const otEnCursoTotal = otEnCurso + proyPorFacturar
@@ -905,6 +920,17 @@ export default function Dashboard({ perfil, email, onLogout }) {
   const nombreTab = t => t === 'ASESOR' ? 'Asesor IA' : t === 'TODAS' ? 'Consolidado' : t === 'ORGANIGRAMA' ? '🗂️ Organigrama' : t === 'CRM' ? '📞 CRM' : t === 'GESTION_PROYECTOS' ? 'Proyectos' : t === 'GESTION_OT' ? '🔧 Órdenes de Trabajo' : t === 'ASISTENCIA' ? '👷 Asistencia' : t === 'FINANZAS' ? '💰 Finanzas' : t === 'CALENDARIO_PAGOS' ? '🗓️ Pagos' : t === 'PAGOS' ? '💵 Proveedores y Pagos' : t === 'ORDENES_COMPRA' ? '🧾 Órdenes de Compra' : t === 'TRAZABILIDAD' ? '🔗 Trazabilidad y Alertas' : t === 'AVANCE' ? '🏗️ Avance de obra' : t === 'INVENTARIO' ? '📦 Inventario' : t === 'PARAMETROS' ? '🧮 Parámetros' : t === 'CLIENTES' ? '🏢 Resumen ventas por cliente' : t === 'CONTACTOS' ? '📇 Clientes y Proveedores' : t === 'COTIZADOR' ? '📋 Cotizaciones' : t === 'PRODUCCION' ? '🏭 Producción' : t === 'COMPRAS_OP' ? '🛒 Compras Operativas' : t === 'LIBRO_COMPRAS' ? 'Libro de Compras' : t === 'LIBRO_VENTAS' ? 'Libro de Ventas' : t === 'REVISION_CONTABLE' ? 'Revisión contable' : t === 'CORREOS' ? 'Correos: OC y cotizaciones' : t === 'CREDITO' ? 'Crédito de clientes' : t === 'CARTOLAS_BANCARIAS' ? 'Cartolas Bancarias' : t === 'USUARIOS' ? '👥 Usuarios y permisos' : t === 'CUBICACIONES' ? '📐 Cubicaciones' : t
 
   return (
+    <>
+    {avisoOtAuto && avisoOtAuto.length > 0 && (
+      <div role="status" style={{ position: 'fixed', right: 18, bottom: 18, zIndex: 95, background: '#1C1E21', color: '#fff', borderRadius: 12, padding: '12px 16px', boxShadow: '0 12px 32px rgba(0,0,0,.28)', maxWidth: 360, fontSize: 13 }}>
+        <div style={{ fontWeight: 700, marginBottom: 4 }}>{avisoOtAuto.length === 1 ? 'Se creó 1 OT desde una orden de compra del correo' : 'Se crearon ' + avisoOtAuto.length + ' OT desde órdenes de compra del correo'}</div>
+        <div style={{ color: '#D7DBE0', lineHeight: 1.5 }}>{avisoOtAuto.slice(0, 4).join(' · ')}{avisoOtAuto.length > 4 ? ' · …' : ''}</div>
+        <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+          <button type="button" onClick={() => { setAvisoOtAuto(null); setAreaSel('GESTION_OT'); try { window.dispatchEvent(new CustomEvent('serein-ir-ot-revisar')) } catch (e) {} }} style={{ background: '#F77716', color: '#fff', border: 'none', borderRadius: 8, padding: '6px 12px', fontWeight: 700, cursor: 'pointer' }}>Revisar en Órdenes de trabajo</button>
+          <button type="button" onClick={() => setAvisoOtAuto(null)} style={{ background: 'transparent', color: '#D7DBE0', border: '1px solid #4A4F57', borderRadius: 8, padding: '6px 10px', cursor: 'pointer' }}>Cerrar</button>
+        </div>
+      </div>
+    )}
     <div style={{ display: 'flex', minHeight: 'var(--alto-pantalla)', background: THEME.bg, fontFamily: THEME.font }}>
       <GlobalStyles />
       {versionNueva && (
@@ -939,13 +965,13 @@ export default function Dashboard({ perfil, email, onLogout }) {
             </>
           )
         })() : esModuloOT ? (
-          <OTModule areasPermitidas={areasOTUsuario} ots={ots} setOts={setOts} verValores={verValoresOT} clientes={contactos.clientes || []} ordenesCompra={pp.ocs || []} mo={mo} instrumentos={params.instrumentos} pp={pp} setPp={setPp} comprasOp={comprasOp} />
+          <OTModule areasPermitidas={areasOTUsuario} ots={ots} setOts={setOts} proyectos={proyectos} setProyectos={setProyectosSeguro} usuarioEmail={email} verValores={verValoresOT} clientes={contactos.clientes || []} ordenesCompra={pp.ocs || []} mo={mo} instrumentos={params.instrumentos} pp={pp} setPp={setPp} comprasOp={comprasOp} />
         ) : esModuloComprasOp && puedeVer('COMPRAS_OP') ? (
           <ComprasOperativasModule
             esGerencia={esGerencia}
             planta={esSupervisor ? areasUsuario[0] : null}
             usuario={perfil.nombre || email}
-            ots={ots}
+            ots={otsVigentes}
             proyectos={proyectos}
             mo={mo}
             comprasOp={comprasOp}
@@ -959,7 +985,7 @@ export default function Dashboard({ perfil, email, onLogout }) {
             esGerencia={esGerencia}
             plantaFija={esSupervisor ? areasUsuario[0] : null}
             plantasVisibles={esGerencia ? ['Santa Rosa', 'Istria'] : areasUsuario.filter(a => a === 'Santa Rosa' || a === 'Istria')}
-            ots={ots}
+            ots={otsVigentes}
             avances={avances}
             setAvances={setAvances}
             usuario={email}
@@ -977,21 +1003,21 @@ export default function Dashboard({ perfil, email, onLogout }) {
             setClientes(prev => [nuevoCli, ...(prev || [])])
           }} />
         ) : esModuloFin && puedeVer('FINANZAS') ? (
-          <FinanzasModule otsDisponibles={ots.map(o => o.numero)} fin={fin} setFin={setFin} proyectos={proyectos} params={params} setParams={setParams} tabInicial={tabFinanzasInicial} />
+          <FinanzasModule otsDisponibles={otsVigentes.map(o => o.numero)} fin={fin} setFin={setFin} proyectos={proyectos} params={params} setParams={setParams} tabInicial={tabFinanzasInicial} />
         ) : esModuloCalendarioPagos && puedeVer('CALENDARIO_PAGOS') ? (
-          <PorPagar fin={fin} setFin={setFin} proyectos={proyectos} setProyectos={setProyectos} params={params} setParams={setParams} contactos={contactos} setContactos={setContactos} otsDisponibles={ots.map(o => o.numero)} irA={tabId => { setTabFinanzasInicial(tabId); setAreaSel('FINANZAS') }} />
+          <PorPagar fin={fin} setFin={setFin} proyectos={proyectos} setProyectos={setProyectos} params={params} setParams={setParams} contactos={contactos} setContactos={setContactos} otsDisponibles={otsVigentes.map(o => o.numero)} irA={tabId => { setTabFinanzasInicial(tabId); setAreaSel('FINANZAS') }} />
         ) : esModuloPagos && puedeVer('PAGOS') ? (
           <ProveedoresPagosModule pp={pp} setPp={setPp} gastos={fin.gastos || []} />
         ) : esModuloOC && puedeVer('ORDENES_COMPRA') ? (
-          <OrdenesCompraModule pp={pp} setPp={setPp} ots={ots} />
+          <OrdenesCompraModule pp={pp} setPp={setPp} ots={otsVigentes} />
         ) : areaSel === 'AVANCE' && (puedeVer('AVANCE') || perfil.avance_admin) ? (
-          <Suspense fallback={<CargandoModulo />}><AvanceModule ots={ots} email={email} /></Suspense>
+          <Suspense fallback={<CargandoModulo />}><AvanceModule ots={otsVigentes} email={email} /></Suspense>
         ) : esModuloTraza && puedeVer('TRAZABILIDAD') ? (
           <Suspense fallback={<CargandoModulo />}><TrazabilidadModule cotizaciones={cotizaciones} ots={ots} setOts={setOts} ordenesCompra={pp.ocs || []} /></Suspense>
         ) : esModuloCartolas && puedeVer('CARTOLAS_BANCARIAS') ? (
           <Suspense fallback={<CargandoModulo />}><CartolasBancariasModule esGerencia={esGerencia} pp={pp} proyectos={proyectos} setProyectos={setProyectos} usuarioEmail={email} /></Suspense>
         ) : areaSel === 'CUBICACIONES' && (puedeVer('CUBICACIONES') || tabs.includes('CUBICACIONES')) ? (
-          <Suspense fallback={<CargandoModulo />}><CubicacionesModule key={cubicar ? cubicar.t : 'c'} ots={ots} email={email} otInicial={cubicar && !cubicar.id ? cubicar.ot : null} abrirId={cubicar ? cubicar.id : null} /></Suspense>
+          <Suspense fallback={<CargandoModulo />}><CubicacionesModule key={cubicar ? cubicar.t : 'c'} ots={otsVigentes} email={email} otInicial={cubicar && !cubicar.id ? cubicar.ot : null} abrirId={cubicar ? cubicar.id : null} /></Suspense>
         ) : (areaSel === 'INVENTARIO') ? (
           <Suspense fallback={<CargandoModulo />}><InventarioModule inventario={inventario} setInventario={setInventario} movimientos={invMov} setMovimientos={setInvMov} usuario={email} /></Suspense>
         ) : areaSel === 'USUARIOS' && gestionaUsuarios ? (
@@ -999,20 +1025,20 @@ export default function Dashboard({ perfil, email, onLogout }) {
         ) : esModuloParams && puedeVer('PARAMETROS') ? (
           <ParametrosModule params={params} setParams={setParams} />
         ) : esModuloCorreos && puedeVer('CORREOS') ? (
-          <Suspense fallback={<CargandoModulo />}><CorreosModule esGerencia={esGerencia} ots={ots} proyectos={proyectos} /></Suspense>
+          <Suspense fallback={<CargandoModulo />}><CorreosModule esGerencia={esGerencia} ots={ots} proyectos={proyectos} facturas={facturas} /></Suspense>
         ) : esModuloRevision && puedeVer('REVISION_CONTABLE') ? (
           <Suspense fallback={<CargandoModulo />}><RevisionContableModule facturas={facturas} /></Suspense>
         ) : esModuloCredito && puedeVer('CREDITO') ? (
           <Suspense fallback={<CargandoModulo />}><CreditoModule esGerencia={esGerencia} /></Suspense>
         ) : esModuloClientes ? (
-          <ClientesModule clientes={clientes} setClientes={setClientes} proyectos={proyectos} ots={ots} />
+          <ClientesModule clientes={clientes} setClientes={setClientes} proyectos={proyectos} ots={otsVigentes} />
         ) : esModuloContactos ? (
           <ContactosModule contactos={contactos} setContactos={setContactos} />
         ) : esModuloMO ? (
           <ManoObraModule
             esGerencia={esGerencia && !sinValores.includes('ASISTENCIA')}
             editaRegistros={editaAsistenciaSinValores}
-            otsDisponibles={ots.map(o => o.numero)}
+            otsDisponibles={otsVigentes.map(o => o.numero)}
             usuario={email}
             mo={mo} setMo={setMo}
             areas={esSupervisor || !esGerencia ? areasUsuario : ['Santa Rosa', 'Istria', 'Proyectos']}
@@ -1183,7 +1209,7 @@ export default function Dashboard({ perfil, email, onLogout }) {
           </>
         )}
         {(areaSel === 'Santa Rosa' || areaSel === 'Istria') && (
-          <FacturasModule area={areaSel} proyectos={proyectos} ots={ots} facturas={facturas} setFacturas={setFacturas} params={params} comisionPct={comisiones[areaSel] ?? 0} setComisionPct={v => setComisiones(c => ({ ...c, [areaSel]: v }))} ppmPct={ppmPct} setPpmPct={setPpmPct} clientesSugeridos={nombresClientes(contactos)} />
+          <FacturasModule area={areaSel} proyectos={proyectos} ots={otsVigentes} facturas={facturas} setFacturas={setFacturas} params={params} comisionPct={comisiones[areaSel] ?? 0} setComisionPct={v => setComisiones(c => ({ ...c, [areaSel]: v }))} ppmPct={ppmPct} setPpmPct={setPpmPct} clientesSugeridos={nombresClientes(contactos)} />
         )}
         </>
         )}
@@ -1197,5 +1223,6 @@ export default function Dashboard({ perfil, email, onLogout }) {
         <Suspense fallback={<CargandoModulo />}><SereinChatWidget perfil={perfil} email={email} areaSel={areaSel} onNavegar={setAreaSel} datos={{ ots, proyectos, facturas, cotizaciones, avances, params, pp }} /></Suspense>
       )}
     </div>
+    </>
   )
 }

@@ -12,6 +12,8 @@ import { costoMOdeOT } from './ManoObraModule.jsx'
 import { costoComprasOpDeOT } from './ComprasOperativasModule.jsx'
 import Paginador, { paginar } from './Paginador.jsx'
 import { pullState, pushState } from './sync.js'
+import { anotarEnOC } from './otAutomaticas.js'
+import { mismaOC, proyectoPosible } from './ocAuto.js'
 import { sumarDiasHabiles, diasHabilesHasta } from './plazos.js'
 import { SEREIN } from './theme-serein.js'
 import { KpiCard, Pill, Btn, TabsBar } from './ui.jsx'
@@ -3662,13 +3664,63 @@ export function AvisosClienteBox({ ot, onUpdate }) {
   </div>)
 }
 
-export default function OTModule({ areasPermitidas = ['Santa Rosa', 'Istria'], ots: otsExt, setOts: setOtsExt, verValores = true, clientes = [], ordenesCompra = [], mo = null, instrumentos = null, pp = null, setPp = null, comprasOp = [] }) {
+// ============================================================
+// Bandeja «Por revisar»: OT creadas solas desde una OC del correo (maqueta 2, 2026-12-16).
+// Hasta confirmarlas no cuentan en totales ni se ven en el portal del cliente.
+// ============================================================
+function BandejaOTAuto({ lista, proyectos = [], puedeProyecto = false, candidatas = [], onAbrir, onConfirmar, onReasignar, onProyecto, onEliminar }) {
+  const [reasignando, setReasignando] = useState(null) // id de la OT automática con el cuadro abierto
+  const [destino, setDestino] = useState('')
+  const fmtF = f => f ? String(f).slice(0, 10).split('-').reverse().join('-') : '—'
+  const pill = (txt, color, bg) => <span style={{ display: 'inline-block', padding: '2px 8px', borderRadius: 999, fontSize: 11, fontWeight: 700, color, background: bg, whiteSpace: 'nowrap' }}>{txt}</span>
+  const btn = (col, fondo) => ({ border: '1px solid ' + col, color: fondo ? '#fff' : col, background: fondo ? col : '#fff', borderRadius: 6, padding: '6px 12px', fontSize: 12.5, fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' })
+  return (<div>
+    <div style={{ background: SEREIN.orangeSoft || '#FDF1E8', borderLeft: '3px solid ' + SEREIN.orange, padding: '10px 12px', fontSize: 12.5, borderRadius: 4, marginBottom: 12, lineHeight: 1.5 }}>
+      <b>{lista.length === 1 ? '1 OT se creó sola' : lista.length + ' OT se crearon solas'}</b> a partir de órdenes de compra que llegaron por correo y que ninguna OT ni proyecto tenía. Revísalas: confirma, reasigna a una OT o proyecto existente, o elimínala. Hasta que las confirmes no entran en los totales ni en el portal del cliente.
+    </div>
+    {lista.map(o => {
+      const org = o.origenOC || {}
+      const proy = proyectoPosible({ rut_cliente: o.rutCliente, cliente: o.cliente }, proyectos)
+      const misma = candidatas.filter(c => c.id !== o.id && (c.cliente || '').trim().toLowerCase() === (o.cliente || '').trim().toLowerCase())
+      const otras = candidatas.filter(c => c.id !== o.id && !misma.includes(c))
+      return (<div key={o.id} style={{ border: '1px solid ' + SEREIN.orange, background: '#FFFAF6', borderRadius: 10, padding: '12px 14px', marginBottom: 8 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(130px, 150px) 1fr minmax(150px, 190px)', gap: 12, alignItems: 'center' }}>
+          <div><button type="button" onClick={() => onAbrir(o)} title="Abrir la OT" style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', fontFamily: SEREIN.fontDisplay, fontWeight: 700, fontSize: 15, color: SEREIN.text }}>{o.numero}</button><div style={{ marginTop: 3 }}>{pill('automática · ' + (o.area || ''), '#D9600A', '#FDF1E8')}</div></div>
+          <div><div style={{ fontWeight: 600 }}>{o.cliente}{o.rutCliente ? ' · ' + o.rutCliente : ''}</div>
+            <div style={{ fontSize: 12, color: SEREIN.textSoft, marginTop: 2 }}>OC {o.oc || '—'} · {fmtF(org.fecha)} · {o.esquema && o.esquema !== '—' ? o.esquema + ' · ' : ''}neto {clp(o.montoCotizado || 0)}{org.buzon ? ' · desde ' + org.buzon : ''}</div></div>
+          <div>{o.cotizacion && o.cotizacion !== '—' ? pill(o.cotizacion + ' detectada', '#2B5FB3', '#EAF1FB') : proy ? pill('Parece del proyecto ' + (proy.ot || ''), SEREIN.red, '#FDECEA') : pill('Sin cotización asociada', SEREIN.textSoft, '#EEF1F4')}</div>
+        </div>
+        <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end', flexWrap: 'wrap', marginTop: 10 }}>
+          <button type="button" onClick={() => onConfirmar(o)} style={btn(SEREIN.green, true)}>Confirmar</button>
+          {proy && puedeProyecto && <button type="button" onClick={() => { if (window.confirm('¿Anotar la OC ' + (o.oc || '') + ' en el proyecto ' + (proy.ot || '') + ' ' + (proy.cliente || '') + ' y eliminar la ' + o.numero + '?')) onProyecto(o, proy.id) }} style={btn(SEREIN.orange, true)}>Pasar a Proy. {proy.ot || ''}</button>}
+          <button type="button" onClick={() => { setReasignando(reasignando === o.id ? null : o.id); setDestino('') }} style={btn(SEREIN.textSoft)}>Reasignar…</button>
+          <button type="button" onClick={() => { if (window.confirm('¿Eliminar la ' + o.numero + '? La OC ' + (o.oc || '') + ' no volverá a crear una OT. Tendrás 12 segundos para deshacer.')) onEliminar(o) }} style={btn(SEREIN.red)}>Eliminar</button>
+        </div>
+        {reasignando === o.id && (<div style={{ marginTop: 10, background: '#fff', border: '1px solid ' + SEREIN.line, borderRadius: 8, padding: '10px 12px', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 12.5 }}>
+          <span>Anotar la OC {o.oc || ''} en:</span>
+          <select value={destino} onChange={e => setDestino(e.target.value)} style={{ padding: '6px 8px', border: '1px solid ' + SEREIN.line, borderRadius: 6, fontSize: 12.5, minWidth: 260 }}>
+            <option value="">Elegir…</option>
+            {misma.length > 0 && <optgroup label="OT del mismo cliente">{misma.map(c => <option key={c.id} value={'ot:' + c.id}>{c.numero} · {c.cliente} · {c.estado}</option>)}</optgroup>}
+            {puedeProyecto && proyectos.filter(p => !p.cerrado).length > 0 && <optgroup label="Proyectos abiertos">{proyectos.filter(p => !p.cerrado).map(p => <option key={p.id} value={'proy:' + p.id}>Proy. {p.ot || ''} · {p.cliente || p.nombre || ''}</option>)}</optgroup>}
+            {otras.length > 0 && <optgroup label="Otras OT activas">{otras.map(c => <option key={c.id} value={'ot:' + c.id}>{c.numero} · {c.cliente}</option>)}</optgroup>}
+          </select>
+          <button type="button" disabled={!destino} onClick={() => { const [tipo, id] = [destino.slice(0, destino.indexOf(':')), destino.slice(destino.indexOf(':') + 1)]; if (tipo === 'ot') onReasignar(o, id); else onProyecto(o, id); setReasignando(null) }} style={{ ...btn(SEREIN.ink, true), opacity: destino ? 1 : .5 }}>Anotar y eliminar la {o.numero}</button>
+          <button type="button" onClick={() => setReasignando(null)} style={btn(SEREIN.textSoft)}>Cancelar</button>
+        </div>)}
+      </div>)
+    })}
+  </div>)
+}
+
+export default function OTModule({ areasPermitidas = ['Santa Rosa', 'Istria'], ots: otsExt, setOts: setOtsExt, verValores = true, clientes = [], ordenesCompra = [], mo = null, instrumentos = null, pp = null, setPp = null, comprasOp = [], proyectos = [], setProyectos = null, usuarioEmail = '' }) {
   const [otsInt, setOtsInt] = useState(OTS_INICIALES)
   const [libroCompras, setLibroCompras] = useState([])
   useEffect(() => { supabase.from('libro_compras').select('ot_id,provider_name,document_number,neto,document_total,emission_date,reparto').not('ot_id', 'is', null).then(({ data }) => setLibroCompras((data || []).flatMap(l => Array.isArray(l.reparto) && l.reparto.length > 1 ? l.reparto.map(x => ({ ...l, ot_id: String(x.ot), neto: Math.round(Number(x.monto) || 0), prorrateo: l.reparto.length })) : [l]))) }, [])
   const otsAll = otsExt ?? otsInt
   const setOts = setOtsExt ?? setOtsInt
-  const ots = otsAll.filter(o => areasPermitidas.includes(o.area) && !o.eliminada)
+  const ots = otsAll.filter(o => areasPermitidas.includes(o.area) && !o.eliminada && !o.porRevisar)
+  // OT creadas solas desde una OC del correo (otAutomaticas.js), todavía sin confirmar: se muestran de todas las áreas
+  const porRevisarTodas = otsAll.filter(o => o.porRevisar && !o.eliminada && areasPermitidas.includes(o.area))
   const [areaSel, setAreaSel] = useState(areasPermitidas[0])
   const [creando, setCreando] = useState(false)
   const [fCliente, setFCliente] = useState('')
@@ -3751,6 +3803,7 @@ export default function OTModule({ areasPermitidas = ['Santa Rosa', 'Istria'], o
   // quedaba un valor invisible filtrando la lista a "vacio sin aviso" al
   // cambiar de pestaña con un filtro puesto.
   const setVista = v => { setVistaRaw(v); setFFactura('') }
+  useEffect(() => { const h = () => { setVistaRaw('revisar'); setFFactura('') }; window.addEventListener('serein-ir-ot-revisar', h); return () => window.removeEventListener('serein-ir-ot-revisar', h) }, [])
   const [fDesde, setFDesde] = useState('')
   const [fHasta, setFHasta] = useState('')
   const _norm = s => (s || '').trim().toLowerCase()
@@ -3866,6 +3919,39 @@ export default function OTModule({ areasPermitidas = ['Santa Rosa', 'Istria'], o
     try { localStorage.setItem('serein_ots', JSON.stringify(nuevo)) } catch (e) {}
     setOts(nuevo)
     pushState()
+  }
+  // ---- OT creadas solas desde una OC del correo: confirmar, reasignar, eliminar (con deshacer) ----
+  const [deshacerAuto, setDeshacerAuto] = useState(null) // { texto, fn, hasta }
+  useEffect(() => { if (!deshacerAuto) return; const t = setTimeout(() => setDeshacerAuto(null), 12000); return () => clearTimeout(t) }, [deshacerAuto])
+  const confirmarAuto = ot => {
+    actualizar(ot.id, { porRevisar: false, confirmadaPor: usuarioEmail || '', confirmadaFecha: new Date().toISOString() })
+    setDeshacerAuto({ texto: ot.numero + ' confirmada: ya cuenta como cualquier OT.', fn: () => actualizar(ot.id, { porRevisar: true, confirmadaPor: '', confirmadaFecha: '' }) })
+  }
+  const docDe = ot => ot.origenOC && ot.origenOC.docId
+  const eliminarAuto = async ot => {
+    await eliminar(ot.id)
+    anotarEnOC(docDe(ot), { ot_omitir: true, ot_numero: null, ot_id: null })
+    setDeshacerAuto({ texto: ot.numero + ' eliminada. La OC ' + (ot.oc || '') + ' no volverá a crear una OT.', fn: () => { restaurar(ot.id); anotarEnOC(docDe(ot), { ot_omitir: false, ot_numero: ot.numero, ot_id: ot.id }) } })
+  }
+  // La OC pasa a otra OT que ya existe (se anota en su campo OC) y la automática se elimina (borrado suave).
+  const reasignarAutoAOT = async (ot, destinoId) => {
+    const destino = otsAll.find(o => o.id === destinoId); if (!destino) return
+    const ocNueva = mismaOC(destino.oc, ot.oc) ? destino.oc : [destino.oc, ot.oc].filter(x => x && x !== '—').join(' / ')
+    const nuevo = baseFresca().map(o => o.id === destino.id ? { ...o, oc: ocNueva, nv: o.nv || ot.nv || '' } : o.id === ot.id ? { ...o, eliminada: true, eliminadaPor: usuarioEmail || '', eliminadaFecha: new Date().toISOString(), reasignadaA: destino.numero } : o)
+    try { localStorage.setItem('serein_ots', JSON.stringify(nuevo)) } catch (e) {}
+    setOts(nuevo); pushState()
+    anotarEnOC(docDe(ot), { ot_numero: destino.numero, ot_id: destino.id })
+    setDeshacerAuto({ texto: 'OC ' + (ot.oc || '') + ' anotada en la ' + destino.numero + '; ' + ot.numero + ' eliminada.', fn: () => { actualizar(destino.id, { oc: destino.oc, nv: destino.nv }); restaurar(ot.id); anotarEnOC(docDe(ot), { ot_numero: ot.numero, ot_id: ot.id }) } })
+  }
+  // La OC es de un proyecto (p. ej. un estado de avance): se anota en el proyecto y la automática se elimina.
+  const pasarAutoAProyecto = async (ot, proyId) => {
+    const p = (proyectos || []).find(x => String(x.id) === String(proyId)); if (!p || !setProyectos) return
+    const ocAntes = p.oc || ''
+    const ocNueva = mismaOC(ocAntes, ot.oc) ? ocAntes : [ocAntes, ot.oc].filter(Boolean).join(' / ')
+    setProyectos(ps => ps.map(x => x.id === p.id ? { ...x, oc: ocNueva } : x))
+    await eliminar(ot.id)
+    anotarEnOC(docDe(ot), { ot_numero: 'Proy. ' + (p.ot || p.id), ot_id: 'proy:' + p.id })
+    setDeshacerAuto({ texto: 'OC ' + (ot.oc || '') + ' anotada en el proyecto ' + (p.ot || '') + ' ' + (p.cliente || '') + '; ' + ot.numero + ' eliminada.', fn: () => { setProyectos(ps => ps.map(x => x.id === p.id ? { ...x, oc: ocAntes } : x)); restaurar(ot.id); anotarEnOC(docDe(ot), { ot_numero: ot.numero, ot_id: ot.id }) } })
   }
 
   // Agregar un ítem nuevo a un array de la OT (partidas/despachos: "Agregar
@@ -4030,7 +4116,7 @@ export default function OTModule({ areasPermitidas = ['Santa Rosa', 'Istria'], o
   // OT eliminadas (borrado suave) del área: solo se ven en su propia pestaña, para poder restaurarlas.
   const eliminadasArea = otsAll.filter(o => o.area === areaSel && o.eliminada && (!fCliente || _norm(o.cliente) === _norm(fCliente)))
     .sort((a, b) => String(b.eliminadaFecha || '').localeCompare(String(a.eliminadaFecha || '')))
-  const porVista = { activas: activasArea, cerradas: cerradasArea, facturadas: facturadasArea, eliminadas: eliminadasArea }[vista] || activasArea
+  const porVista = { activas: activasArea, cerradas: cerradasArea, facturadas: facturadasArea, eliminadas: eliminadasArea, revisar: porRevisarTodas }[vista] || activasArea
   const visibles = porVista.filter(o => coincideBusqueda(o) && coincideFiltros(o))
 
   // Solo se considera el correlativo de OTs con el formato propio de este módulo (OT-AAAA-NNN).
@@ -4141,10 +4227,12 @@ export default function OTModule({ areasPermitidas = ['Santa Rosa', 'Istria'], o
       )}
 
       <TabsBar tabs={[
+        ...(porRevisarTodas.length ? [{ key: 'revisar', label: `Por revisar (${porRevisarTodas.length})` }] : []),
         { key: 'activas', label: `OT activas (${activasArea.length})` },
         { key: 'cerradas', label: `OT cerradas (${cerradasArea.length})` },
         { key: 'facturadas', label: `OT facturadas (${facturadasArea.length})` },
         { key: 'eliminadas', label: `OT eliminadas (${eliminadasArea.length})` },
+        ...(porRevisarTodas.length ? [] : [{ key: 'revisar', label: 'Por revisar (0)' }]),
       ]} active={vista} onChange={v => { setVista(v); setPage(1) }} />
 
       {/* Buscador y filtros (aditivos, sobre lo ya existente) */}
@@ -4212,7 +4300,7 @@ export default function OTModule({ areasPermitidas = ['Santa Rosa', 'Istria'], o
       )}
       {creando && <FormOT area={areaSel} siguienteNumero={siguiente} clientesActivos={clientesActivos} onAdd={o => { setOts(xs => [o, ...xs]); setCreando(false) }} onCancel={() => setCreando(false)} />}
 
-      {visibles.length === 0 && <div style={{ color: '#9AA3AD', fontSize: 14, padding: 20, textAlign: 'center', background: '#fff', border: '1px dashed #DFE4EA' }}>{{ activas: `Sin OT activas en ${areaSel} con estos filtros.`, cerradas: `Sin OT cerradas en ${areaSel} con estos filtros.`, facturadas: `Sin OT facturadas en ${areaSel} con estos filtros.`, eliminadas: `No hay OT eliminadas en ${areaSel}.` }[vista]}</div>}
+      {visibles.length === 0 && <div style={{ color: '#9AA3AD', fontSize: 14, padding: 20, textAlign: 'center', background: '#fff', border: '1px dashed #DFE4EA' }}>{{ activas: `Sin OT activas en ${areaSel} con estos filtros.`, cerradas: `Sin OT cerradas en ${areaSel} con estos filtros.`, facturadas: `Sin OT facturadas en ${areaSel} con estos filtros.`, eliminadas: `No hay OT eliminadas en ${areaSel}.`, revisar: 'No hay OT por revisar. Cuando llegue por correo una orden de compra que ninguna OT ni proyecto tenga, la OT se creará sola y aparecerá aquí.' }[vista]}</div>}
       {vista === 'eliminadas' && visibles.length > 0 && (
         <div style={{ background: '#fff', border: '1px solid #DFE4EA', borderRadius: SEREIN.radius, overflowX: 'auto', marginBottom: 14 }}>
           <div style={{ padding: '10px 14px', fontSize: 12, color: '#5A636E', borderBottom: '1px solid #DFE4EA' }}>Estas OT se eliminaron desde el ERP. No se borran de verdad: con «Restaurar» vuelven a su pestaña con todo lo que tenían (piezas, protocolos, ventas).</div>
@@ -4237,7 +4325,9 @@ export default function OTModule({ areasPermitidas = ['Santa Rosa', 'Istria'], o
         </div>
       )}
       {(<>
-        {vista !== 'eliminadas' && <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 12 }}>
+        {vista === 'revisar' && visibles.length > 0 && <BandejaOTAuto lista={visibles} proyectos={proyectos} puedeProyecto={!!setProyectos} onAbrir={o => setSel(o.id)} onConfirmar={confirmarAuto} onReasignar={reasignarAutoAOT} onProyecto={pasarAutoAProyecto} onEliminar={eliminarAuto} candidatas={ots.filter(o => o.estado !== 'Cerrada')} />}
+        {deshacerAuto && <div role="status" style={{ position: 'fixed', left: '50%', bottom: 22, transform: 'translateX(-50%)', zIndex: 96, background: '#1C1E21', color: '#fff', borderRadius: 10, padding: '10px 14px', display: 'flex', gap: 12, alignItems: 'center', fontSize: 13, boxShadow: '0 12px 32px rgba(0,0,0,.3)', maxWidth: 'min(640px, 92vw)' }}><span>{deshacerAuto.texto}</span><button type="button" onClick={() => { const f = deshacerAuto.fn; setDeshacerAuto(null); f() }} style={{ background: SEREIN.orange, color: '#fff', border: 'none', borderRadius: 8, padding: '6px 12px', fontWeight: 700, cursor: 'pointer' }}>Deshacer</button><button type="button" onClick={() => setDeshacerAuto(null)} aria-label="Cerrar" style={{ background: 'none', border: 'none', color: '#AEB3BA', cursor: 'pointer' }}><X size={14} /></button></div>}
+        {vista !== 'eliminadas' && vista !== 'revisar' && <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 12 }}>
           {paginar(visibles, page).items.map(o => <TileOT key={o.id} ot={o} verValores={verValores} onOpen={() => setSel(o.id)} onDragStart={() => { dragId.current = o.id }} onDropOn={() => { mover(dragId.current, o.id); dragId.current = null }} />)}
         </div>}
         {(() => { const so = otsAll.find(x => x.id === sel); return so ? (

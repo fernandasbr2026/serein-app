@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react'
+import React, { useState, useRef, useEffect } from 'react'
 import { num } from './numeros.js'
 import { Plus, Trash2, Receipt, Upload, Search, FileText } from 'lucide-react'
 import * as XLSX from 'xlsx'
@@ -6,6 +6,7 @@ import { calcularPerdidaFactoring, perdidaFactoringFactura } from './ParametrosM
 import Paginador, { paginar } from './Paginador.jsx'
 import { pullState, pushState, registrarFacturasEliminadas } from './sync.js'
 import { descargarInformeFacturas } from './informeFacturas.js'
+import { estadoOCdeFactura } from './ocAuto.js'
 import { ocultarFacturasDeLibro } from './facturasOcultas.js'
 import { descargarInformeCobranza as descargarInformeCobranzaPDF } from './informeCobranzaPDF.js'
 import { supabase } from './supabase.js'
@@ -249,6 +250,16 @@ export default function FacturasModule({ area, facturas, setFacturas, params = {
   ].filter(o => o.n)
   const proyDeOT = n => (proyectos || []).find(p => otNumProy(p) === String(n || '').trim())
   const ccsDeOT = n => { const p = proyDeOT(n); if (!p) return []; const codes = [...new Set([...Object.keys(p.cc || {}), ...(p.compras || []).map(c => c.cc)])].filter(Boolean); return codes.map(c => ({ id: c, nombre: (p.ccNombres && p.ccNombres[c]) || c })) }
+  // Punto de la columna OC (2026-12-16): ¿esa OC llegó por correo? Se leen solo los datos mínimos de las OC leídas.
+  const [docsOC, setDocsOC] = useState(null)
+  useEffect(() => { let vivo = true; supabase.from('correo_documentos').select('id,tipo,estado,numero_oc,rut_cliente,cliente').eq('tipo', 'oc').neq('estado', 'descartado').limit(3000).then(({ data }) => { if (vivo && data) setDocsOC(data) }).catch(() => {}); return () => { vivo = false } }, [])
+  const puntoOC = x => {
+    if (!docsOC) return null
+    const e = estadoOCdeFactura(x, docsOC)
+    if (e.estado === 'sin_numero') return null
+    const [color, titulo] = e.estado === 'cruzada' ? ['#1B9E5D', 'OC recibida por correo (' + (e.docs[0].cliente || '') + ')'] : e.estado === 'revisar' ? ['#ED6B1F', 'Hay ' + e.docs.length + ' OC con este número en el correo, de clientes distintos: revisar'] : ['#C4C9D0', 'No hay ninguna OC con este número en el correo: falta la OC del cliente o el número está mal']
+    return <span title={titulo} aria-label={titulo} style={{ display: 'inline-block', width: 9, height: 9, borderRadius: '50%', background: color, marginRight: 5, flex: 'none' }} />
+  }
   const [creando, setCreando] = useState(false)
   // `plazo` es solo del formulario (días de pago): no se guarda en la factura, queda como vencimiento
   const nueva = () => ({ numero: '', cliente: '', ot: '', oc: '', cc: '', proyecto: '', nv: '', fecha_emision: '', plazo: String(PLAZO_POR_DEFECTO), vencimiento: '', neto: '', monto: '', iva: 'afecta', estado: 'Pendiente', fecha_pago: '', banco: '', medioPago: '', numeroCheque: '', comentarios: '', vendedor: 'General' })
@@ -766,7 +777,7 @@ export default function FacturasModule({ area, facturas, setFacturas, params = {
                   </td>
                   <td style={{ padding: '4px 6px' }}><input value={x.cliente} list={dlId} onChange={e => actualizar(x.id, 'cliente', e.target.value)} style={{ ...inp, width: 150 }} /></td>
                   <td style={{ padding: '4px 6px' }}><input value={x.ot} list={dlOtId} onChange={e => actualizar(x.id, 'ot', e.target.value)} placeholder="OT" style={{ ...inp, width: 90 }} /></td>
-                  <td style={{ padding: '4px 6px' }}><input value={x.oc || ''} onChange={e => actualizar(x.id, 'oc', e.target.value)} placeholder="Orden de compra" style={{ ...inp, width: 110 }} /></td>
+                  <td style={{ padding: '4px 6px' }}><span style={{ display: 'inline-flex', alignItems: 'center' }}>{puntoOC(x)}<input value={x.oc || ''} onChange={e => actualizar(x.id, 'oc', e.target.value)} placeholder="Orden de compra" style={{ ...inp, width: 110 }} /></span></td>
                   <td style={{ padding: '4px 6px' }}><select value={x.cc || ''} onChange={e => actualizar(x.id, 'cc', e.target.value)} disabled={ccsDeOT(x.ot).length === 0} style={{ ...inp, width: 150 }}><option value="">{ccsDeOT(x.ot).length ? 'Sin imputar' : '—'}</option>{ccsDeOT(x.ot).map(c => <option key={c.id} value={c.id}>{c.id} · {c.nombre}</option>)}</select></td>
                   {esIstria && <td style={{ padding: '4px 6px' }}><input value={x.proyecto || ''} onChange={e => actualizar(x.id, 'proyecto', e.target.value)} placeholder="Proyecto" style={{ ...inp, width: 130 }} /></td>}
                   <td style={{ padding: '4px 6px' }}><input value={x.nv || ''} onChange={e => actualizar(x.id, 'nv', e.target.value)} placeholder="NV" style={{ ...inp, width: 90 }} /></td>
