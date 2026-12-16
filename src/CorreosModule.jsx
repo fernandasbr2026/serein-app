@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState, useRef} from 'react'
 import * as XLSX from 'xlsx'
 import { supabase } from './supabase.js'
 import { marcaAutomatica, facturasDeOC, otDeOC } from './ocAuto.js'
@@ -28,6 +28,28 @@ const diasDesde = f => { if (!f) return null; const d = new Date(String(f).slice
 
 const ip = { padding: '7px 9px', border: '1px solid ' + C.line, fontSize: 13, boxSizing: 'border-box', borderRadius: 6, background: '#fff' }
 const th = { textAlign: 'left', padding: '9px 10px', fontSize: 11, textTransform: 'uppercase', whiteSpace: 'nowrap' }
+// Columnas fijas al correr hacia la derecha (pedido de Fernanda 2026-12-16): Fecha, Cliente y N° OC quedan
+// quietas; el resto se desplaza. Los anchos son fijos para que cada una sepa dónde empieza la siguiente.
+const ANCHO_FIJA = { fecha: 88, cliente: 190, oc: 118 }
+const fija = (col, extra = {}) => { const left = col === 'fecha' ? 0 : col === 'cliente' ? ANCHO_FIJA.fecha : ANCHO_FIJA.fecha + ANCHO_FIJA.cliente; return { position: 'sticky', left, zIndex: 2, background: 'inherit', minWidth: ANCHO_FIJA[col], maxWidth: ANCHO_FIJA[col], width: ANCHO_FIJA[col], boxSizing: 'border-box', ...extra } }
+const bordeFija = { boxShadow: 'inset -1px 0 0 #DFE4EA' }
+// Barra de desplazamiento horizontal arriba de la tabla, sincronizada con la de abajo, para no tener que
+// bajar hasta el final para correr la tabla hacia la derecha.
+function ScrollDoble({ children }) {
+  const arriba = useRef(null), abajo = useRef(null), relleno = useRef(null)
+  const [ancho, setAncho] = useState(0)
+  useEffect(() => {
+    const el = abajo.current; if (!el) return
+    const medir = () => setAncho(el.scrollWidth)
+    medir(); const ro = new ResizeObserver(medir); ro.observe(el); if (el.firstElementChild) ro.observe(el.firstElementChild)
+    return () => ro.disconnect()
+  })
+  const sync = (de, a) => () => { if (a.current && de.current && Math.abs(a.current.scrollLeft - de.current.scrollLeft) > 1) a.current.scrollLeft = de.current.scrollLeft }
+  return (<>
+    <div ref={arriba} onScroll={sync(arriba, abajo)} style={{ overflowX: 'auto', overflowY: 'hidden', height: 16, borderBottom: '1px solid #EEF0F3' }}><div ref={relleno} style={{ width: ancho, height: 1 }} /></div>
+    <div ref={abajo} onScroll={sync(abajo, arriba)} style={{ overflowX: 'auto' }}>{children}</div>
+  </>)
+}
 const td = { padding: '8px 10px', fontSize: 12.5, verticalAlign: 'top' }
 const btnMini = (col) => ({ border: '1px solid ' + col, color: col, background: '#fff', borderRadius: 6, padding: '3px 8px', fontSize: 11.5, fontWeight: 600, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 })
 
@@ -282,22 +304,22 @@ export default function CorreosModule({ esGerencia = true, ots = [], proyectos =
           {tab !== 'rev' && <button onClick={exportar} disabled={!lista.length} style={{ ...ip, cursor: 'pointer', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 6 }}><Download size={14} />Excel</button>}
         </div>
         <div style={{ background: '#fff', border: '1px solid ' + C.line, borderRadius: 14, overflow: 'hidden', boxShadow: SEREIN.shadow }}>
-          <div style={{ overflowX: 'auto' }}>
+          <ScrollDoble>
             <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-              <thead><tr>
-                <th style={th}>Fecha</th><th style={th}>Cliente</th>
-                {tab === 'cot' ? <th style={th}>Folio</th> : tab === 'rev' ? <th style={th}>Tipo / N°</th> : <><th style={th}>N° OC</th><th style={th}>NV cliente</th></>}
+              <thead><tr style={{ background: '#F8F9FB' }}>
+                <th style={{ ...th, ...fija('fecha') }}>Fecha</th><th style={{ ...th, ...fija('cliente', tab === 'oc' ? {} : bordeFija) }}>Cliente</th>
+                {tab === 'cot' ? <th style={th}>Folio</th> : tab === 'rev' ? <th style={th}>Tipo / N°</th> : <><th style={{ ...th, ...fija('oc', bordeFija) }}>N° OC</th><th style={th}>NV cliente</th></>}
                 <th style={th}>Detalle</th><th style={{ ...th, textAlign: 'right' }}>Neto</th><th style={{ ...th, textAlign: 'right' }}>IVA</th><th style={{ ...th, textAlign: 'right' }}>Total</th>
                 {tab === 'oc' && <th style={th}>Cot. ref.</th>}{tab === 'oc' && <th style={th}>Facturada</th>}{tab === 'oc' && <th style={th}>OT / Proyecto</th>}{tab === 'cot' && <th style={th}>Seguimiento</th>}
                 <th style={th}>Estado</th><th style={th}></th>
               </tr></thead>
               <tbody>
-                {lista.map(d => (<tr key={d.id} style={{ borderTop: '1px solid #EEF0F3', opacity: d.estado === 'descartado' ? 0.55 : 1 }}>
-                  <td style={{ ...td, whiteSpace: 'nowrap' }}>{fmtF(fechaDe(d))}</td>
-                  <td style={td}><div style={{ fontWeight: 600 }}>{d.cliente || '—'}</div><div style={{ color: C.faint, fontSize: 11 }}>{d.rut_cliente}</div></td>
+                {lista.map(d => (<tr key={d.id} style={{ borderTop: '1px solid #EEF0F3', opacity: d.estado === 'descartado' ? 0.55 : 1, background: '#fff' }}>
+                  <td style={{ ...td, whiteSpace: 'nowrap', ...fija('fecha') }}>{fmtF(fechaDe(d))}</td>
+                  <td style={{ ...td, ...fija('cliente', tab === 'oc' ? {} : bordeFija) }}><div style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={d.cliente || ''}>{d.cliente || '—'}</div><div style={{ color: C.faint, fontSize: 11 }}>{d.rut_cliente}</div></td>
                   {tab === 'cot' ? <td style={{ ...td, fontWeight: 700 }}>{d.folio_cotizacion || '—'}</td>
                     : tab === 'rev' ? <td style={td}><div style={{ fontWeight: 700 }}>{d.tipo === 'oc' ? 'OC ' + (d.numero_oc || '—') : 'Cot. ' + (d.folio_cotizacion || '—')}</div></td>
-                    : <><td style={{ ...td, fontWeight: 700, whiteSpace: 'nowrap' }}>{d.numero_oc || '—'}</td><td style={{ ...td, whiteSpace: 'nowrap' }}>{d.nv || '—'}</td></>}
+                    : <><td style={{ ...td, fontWeight: 700, whiteSpace: 'nowrap', ...fija('oc', bordeFija), overflow: 'hidden', textOverflow: 'ellipsis' }} title={d.numero_oc || ''}>{d.numero_oc || '—'}</td><td style={{ ...td, whiteSpace: 'nowrap' }}>{d.nv || '—'}</td></>}
                   <td style={{ ...td, maxWidth: 280 }}><div style={{ lineHeight: 1.4 }}>{d.detalle || '—'}</div><div style={{ color: C.faint, fontSize: 11, marginTop: 2 }}>{d.asunto}{d.buzon ? ' · ' + d.buzon.split('@')[0] : ''}</div></td>
                   {montos(d)}
                   {tab === 'oc' && <td style={td}>{d.ref_cotizacion || '—'}</td>}{tab === 'oc' && <td style={{ ...td, whiteSpace: 'nowrap' }}>{d.estado === 'descartado' ? '—' : celdaFactura(d)}</td>}{tab === 'oc' && <td style={{ ...td, whiteSpace: 'nowrap' }}>{celdaOT(d)}</td>}
@@ -308,11 +330,11 @@ export default function CorreosModule({ esGerencia = true, ots = [], proyectos =
                 {!lista.length && <tr><td colSpan={12} style={{ padding: 28, textAlign: 'center', color: C.faint, fontSize: 13 }}>{cargando ? 'Cargando…' : 'No hay documentos con estos filtros.'}</td></tr>}
               </tbody>
               {lista.length > 0 && tab !== 'rev' && <tfoot><tr style={{ borderTop: '1px solid #CBD2D8', fontWeight: 700, background: '#F8F9FB' }}>
-                <td style={td} colSpan={tab === 'cot' ? 4 : 5}>{lista.length} documento{lista.length === 1 ? '' : 's'}</td>
+                <td style={{ ...td, ...fija('fecha'), minWidth: 0, maxWidth: 'none', width: 'auto' }} colSpan={tab === 'cot' ? 4 : 5}>{lista.length} documento{lista.length === 1 ? '' : 's'}</td>
                 <td style={{ ...td, textAlign: 'right' }}>{clp(tot.neto)}</td><td style={{ ...td, textAlign: 'right' }}>{clp(tot.iva)}</td><td style={{ ...td, textAlign: 'right' }}>{clp(tot.total)}</td><td colSpan={3} style={td}></td>
               </tr></tfoot>}
             </table>
-          </div>
+          </ScrollDoble>
         </div>
       </>)}
 
