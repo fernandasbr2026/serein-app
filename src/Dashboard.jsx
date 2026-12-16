@@ -7,7 +7,8 @@ import { semilla, vaciar } from './semillas.js'
 import LogoSerein from './LogoSerein.jsx'
 import { Sidebar, PageHeader, THEME, GlobalStyles, MontoNetoBruto, useEsMovil } from './ui.jsx'
 import ProyectosModule from './ProyectosModule.jsx'
-import OTModule, { OTS_INICIALES, resumenOTArea } from './OTModule.jsx'
+import OTModule, { OTS_INICIALES, resumenOTArea, abonosAlCambiarPago } from './OTModule.jsx'
+import { sincronizarVentasConOT } from './ventasOT.js'
 import ManoObraModule from './ManoObraModule.jsx'
 import FinanzasModule, { FIN_SEED, calcularResumenFin, resumenGastosPeriodoArea, netoEf, PorPagar } from './FinanzasModule.jsx'
 import CotizacionesModule from './CotizacionesModule.jsx'
@@ -382,14 +383,27 @@ export default function Dashboard({ perfil, email, onLogout }) {
     guardarSerein(cambiados); try { clearTimeout(window.__sereinPushT); window.__sereinPushT = setTimeout(function () { pushState() }, 800) } catch (e) {}
   }, [avances, mo, comprasOp, configCompras, fin, pp, params, clientes, contactos, facturas, cotizaciones, comisiones, ppmPct, ots, proyectos, inventario, invMov])
 
+  // Facturas del área (Facturas / Libro de Ventas) → ventas de la OT que indican, sin doble digitación
+  // (ventasOT.js). Corre 3 s después de cualquier cambio en facturas u OT; si no hay diferencias no escribe nada.
+  useEffect(() => {
+    const t = setTimeout(() => {
+      try {
+        const r = sincronizarVentasConOT(ots, facturas, { abonosFn: abonosAlCambiarPago })
+        if (r.cambios.length && r.ots !== ots) { try { localStorage.setItem('serein_ots', JSON.stringify(r.ots)) } catch (e) {} setOts(r.ots) }
+      } catch (e) { console.warn('sincronizar facturas → OT', e) }
+    }, 3000)
+    return () => clearTimeout(t)
+  }, [facturas, ots])
+
   // OC del cliente que llegan por correo y que ninguna OT ni proyecto tiene → OT «por revisar» creada sola
   // (otAutomaticas.js). Solo lo hace gerencia, 25 s después de entrar (cuando la nube ya se leyó) y cada 10 min.
   const [avisoOtAuto, setAvisoOtAuto] = useState(null)
+  const [avisoOcRev, setAvisoOcRev] = useState(null) // OC del cliente que llegaron modificadas y actualizaron su OT
   const refAuto = useRef({ ots, proyectos })
   refAuto.current = { ots, proyectos }
   useEffect(() => {
     if (!esGerencia) return
-    const correr = () => { try { crearOTsAutomaticas({ otsActuales: refAuto.current.ots, setOts, proyectos: refAuto.current.proyectos }).then(r => { if (r && r.creadas && r.creadas.length) setAvisoOtAuto(r.creadas.map(o => o.numero + ' · ' + o.cliente)) }) } catch (e) {} }
+    const correr = () => { try { crearOTsAutomaticas({ otsActuales: refAuto.current.ots, setOts, proyectos: refAuto.current.proyectos }).then(r => { if (r && r.actualizadas && r.actualizadas.length) setAvisoOcRev(r.actualizadas); if (r && r.creadas && r.creadas.length) setAvisoOtAuto(r.creadas.map(o => o.numero + ' · ' + o.cliente)) }) } catch (e) {} }
     const t = setTimeout(correr, 25000)
     const iv = setInterval(correr, 10 * 60 * 1000)
     return () => { clearTimeout(t); clearInterval(iv) }
@@ -924,6 +938,11 @@ export default function Dashboard({ perfil, email, onLogout }) {
   return (
     <>
     <VisorFotos />
+    {avisoOcRev && avisoOcRev.length > 0 && (<div style={{ position: 'fixed', right: 18, bottom: avisoOtAuto && avisoOtAuto.length ? 110 : 18, zIndex: 1200, background: '#1F2937', color: '#fff', borderRadius: 12, padding: '12px 14px', boxShadow: '0 10px 30px rgba(0,0,0,.3)', maxWidth: 380, fontSize: 13 }}>
+      <div style={{ fontWeight: 700, marginBottom: 4 }}>OC del cliente actualizadas desde el correo</div>
+      {avisoOcRev.slice(0, 5).map((a, i) => <div key={i} style={{ opacity: .9 }}>{a.ot} · OC {a.oc}: neto {Number(a.antes || 0).toLocaleString('es-CL')} → {Number(a.ahora || 0).toLocaleString('es-CL')}</div>)}
+      <div style={{ display: 'flex', gap: 8, marginTop: 8 }}><button type="button" onClick={() => setAvisoOcRev(null)} style={{ background: 'transparent', color: '#fff', border: '1px solid rgba(255,255,255,.4)', borderRadius: 8, padding: '5px 10px', cursor: 'pointer', fontSize: 12 }}>Cerrar</button></div>
+    </div>)}
     {avisoOtAuto && avisoOtAuto.length > 0 && (
       <div role="status" style={{ position: 'fixed', right: 18, bottom: 18, zIndex: 95, background: '#1C1E21', color: '#fff', borderRadius: 12, padding: '12px 16px', boxShadow: '0 12px 32px rgba(0,0,0,.28)', maxWidth: 360, fontSize: 13 }}>
         <div style={{ fontWeight: 700, marginBottom: 4 }}>{avisoOtAuto.length === 1 ? 'Se creó 1 OT desde una orden de compra del correo' : 'Se crearon ' + avisoOtAuto.length + ' OT desde órdenes de compra del correo'}</div>

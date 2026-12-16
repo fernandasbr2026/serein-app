@@ -10,7 +10,8 @@
 import { supabase } from './supabase.js'
 import { pullState, pushState } from './sync.js'
 import { reservarNumeroOT } from './correlativos.js'
-import { ocsSinOT, areaParaCliente, siguienteNumeroOT, construirOT } from './ocAuto.js'
+import { ocsSinOT, areaParaCliente, siguienteNumeroOT, construirOT, otDeOC } from './ocAuto.js'
+import { aplicarOCRevisada } from './ventasOT.js'
 
 // Solo OC llegadas desde esta fecha: las anteriores ya se trabajaron a mano y crearlas hoy
 // llenaría Órdenes de trabajo de OT viejas. Las viejas siguen visibles en Correos › Por cliente.
@@ -31,8 +32,23 @@ export async function crearOTsAutomaticas({ otsActuales = [], setOts, proyectos 
     let fresco = null
     try { fresco = JSON.parse(localStorage.getItem('serein_ots') || 'null') } catch (e) {}
     let base = Array.isArray(fresco) ? fresco : (otsActuales || [])
+    // OC que llegaron modificadas (reemplazan a otra lectura): la OT que las tiene se pone al día
+    // con el último monto / NV / detalle y guarda la versión anterior en historialOC (ventasOT.js).
+    const actualizadas = []
+    data.filter(d => d.reemplaza_id).forEach(d => {
+      const ot = (d.ot_id && base.find(o => o.id === d.ot_id)) || otDeOC(d, base, []) || null
+      if (!ot || ot.eliminada) return
+      const r = aplicarOCRevisada(ot, d)
+      if (!r) return
+      base = base.map(o => o.id === ot.id ? r.ot : o)
+      actualizadas.push(r.resumen)
+      if (!d.ot_id || !d.ot_numero) anotarEnOC(d.id, { ot_id: ot.id, ot_numero: ot.numero })
+    })
     const candidatas = ocsSinOT(data, base, proyectos)
-    if (!candidatas.length) return { creadas: [] }
+    if (!candidatas.length) {
+      if (actualizadas.length) { try { localStorage.setItem('serein_ots', JSON.stringify(base)) } catch (e) {} setOts(base); pushState() }
+      return { creadas: [], actualizadas }
+    }
     const creadas = []
     for (const d of candidatas.slice(0, MAX_POR_PASADA)) {
       // Reserva atómica: solo gana la sesión que encuentra ot_numero tal como lo leyó (null o una reserva vencida).
@@ -48,12 +64,12 @@ export async function crearOTsAutomaticas({ otsActuales = [], setOts, proyectos 
       base = [ot, ...base]
       creadas.push(ot)
     }
-    if (creadas.length) {
+    if (creadas.length || actualizadas.length) {
       try { localStorage.setItem('serein_ots', JSON.stringify(base)) } catch (e) {}
       setOts(base)
       pushState()
     }
-    return { creadas }
+    return { creadas, actualizadas }
   } catch (e) {
     return { creadas: [], motivo: String(e && e.message || e) }
   } finally { corriendo = false }
