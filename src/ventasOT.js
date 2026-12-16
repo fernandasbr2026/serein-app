@@ -54,6 +54,23 @@ export function conAutomatismos(ot, campos = []) {
   return { ...a, ...autoEstadoOT(a) }
 }
 
+// OC / NV escritas en la factura → se anotan en la OT si la OT no las tiene.
+// Si la OT ya tiene otra OC distinta, se agrega separada por « / » (misma
+// convención que al fusionar OT en OTModule); nunca se pisa lo escrito a mano.
+const limpio = v => { const s = String(v == null ? '' : v).trim(); return s === '—' ? '' : s }
+const normOC = s => limpio(s).toUpperCase().replace(/[^A-Z0-9]/g, '')
+export function ocNvDesdeFactura(ot, f) {
+  const cambios = {}
+  const ocF = limpio(f && f.oc), nvF = limpio(f && f.nv)
+  if (ocF) {
+    const actual = limpio(ot.oc)
+    const partes = actual ? actual.split('/').map(s => s.trim()).filter(Boolean) : []
+    if (!partes.some(p => normOC(p) === normOC(ocF))) cambios.oc = [...partes, ocF].join(' / ')
+  }
+  if (nvF && !limpio(ot.nv)) cambios.nv = nvF
+  return cambios
+}
+
 // --- 1. Facturas del área → ot.ventas -----------------------------------------
 const mapEstado = e => e === 'Pagado' ? 'Pagado' : e === 'Factoring' ? 'Factoring' : 'Pendiente'
 // facturasPorArea = { 'Santa Rosa': [...], 'Istria': [...], 'Proyectos': [...] } (estado de Dashboard).
@@ -74,15 +91,20 @@ export function sincronizarVentasConOT(ots, facturasPorArea, { abonosFn = null, 
     const facs = porOT.get(claveOT(ot.numero)); if (!facs || !facs.length) return ot
     let ventas = [...(ot.ventas || [])]
     let abonos = ot.abonos || []
+    let datos = ot
     let tocada = false
     facs.forEach(f => {
       const idx = ventas.findIndex(v => claveFolio(v.folio) === claveFolio(f.numero))
       const anulada = f.estado === 'Anulada'
       const neto = Math.round(num(f.neto)), bruto = Math.round(num(f.monto) || (f.iva === 'exenta' ? neto : neto * 1.19))
       const estadoPago = mapEstado(f.estado)
+      if (!anulada) {
+        const dn = ocNvDesdeFactura(datos, f)
+        if (Object.keys(dn).length) { datos = { ...datos, ...dn }; tocada = true; cambios.push({ ot: ot.numero, folio: String(f.numero).trim(), accion: 'OC/NV anotadas', ...dn }) }
+      }
       if (idx < 0) {
         if (anulada) return
-        const v = { id: 'vt' + Date.now() + Math.random().toString(36).slice(2, 6), folio: String(f.numero).trim(), fecha: f.fecha_emision || hoy, neta: neto, iva: bruto - neto, totalBruto: bruto, estadoPago, observacion: 'Desde Facturas · ' + f._area, origen: 'facturas', facturaId: f.id || null, factoringId: f.factoringId || null, vencimiento: f.vencimiento || '' }
+        const v = { id: 'vt' + Date.now() + Math.random().toString(36).slice(2, 6), folio: String(f.numero).trim(), fecha: f.fecha_emision || hoy, neta: neto, iva: bruto - neto, totalBruto: bruto, estadoPago, observacion: 'Desde Facturas · ' + f._area, origen: 'facturas', facturaId: f.id || null, factoringId: f.factoringId || null, vencimiento: f.vencimiento || '', oc: limpio(f.oc), nv: limpio(f.nv) }
         ventas.push(v); tocada = true
         if (abonosFn && estadoPago === 'Pagado') abonos = abonosFn({ ...ot, ventas, abonos }, v, 'Pagado', f.fecha_pago || hoy)
         cambios.push({ ot: ot.numero, folio: v.folio, accion: 'agregada', estadoPago })
@@ -102,7 +124,7 @@ export function sincronizarVentasConOT(ots, facturasPorArea, { abonosFn = null, 
     })
     if (!tocada) return ot
     huboCambio = true
-    const base = { ...ot, ventas, abonos }
+    const base = { ...datos, ventas, abonos }
     return { ...base, ...autoEstadoOT(base, hoy) }
   })
   return { ots: huboCambio ? out : ots, cambios }

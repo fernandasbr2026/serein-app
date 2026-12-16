@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { sincronizarVentasConOT, autoEstadoOT, conAutoProduccion, conAutomatismos, aplicarOCRevisada, claveOT } from './ventasOT.js'
+import { ocNvDesdeFactura, sincronizarVentasConOT, autoEstadoOT, conAutoProduccion, conAutomatismos, aplicarOCRevisada, claveOT } from './ventasOT.js'
 
 const abonosStub = (ot, v, estado, fecha) => estado === 'Pagado' ? [...(ot.abonos || []), { id: 'ab' + v.folio, monto: v.neta, fecha, auto: true, ventaRef: v.id }] : (ot.abonos || []).filter(a => a.ventaRef !== v.id)
 
@@ -71,4 +71,17 @@ test('OC revisada actualiza monto, NV y guarda historial; no repite ni toca cerr
   assert.equal(aplicarOCRevisada(r.ot, doc), null)
   assert.equal(aplicarOCRevisada({ ...ot, estado: 'Cerrada' }, doc), null)
   assert.equal(aplicarOCRevisada(ot, { ...doc, reemplaza_id: null }), null)
+})
+
+test('OC y NV de la factura se anotan en la OT sin pisar lo escrito', () => {
+  assert.deepEqual(ocNvDesdeFactura({ oc: '', nv: '' }, { oc: '4500123', nv: 'NV-77' }), { oc: '4500123', nv: 'NV-77' })
+  assert.deepEqual(ocNvDesdeFactura({ oc: '4500123', nv: 'NV-1' }, { oc: '4500123', nv: 'NV-77' }), {})
+  assert.deepEqual(ocNvDesdeFactura({ oc: '4500123', nv: '' }, { oc: 'OC 4500999', nv: '' }), { oc: '4500123 / OC 4500999' })
+  assert.deepEqual(ocNvDesdeFactura({ oc: '—', nv: '—' }, { oc: '', nv: '' }), {})
+  const ots = [{ id: 'a', numero: 'OT-900', estado: 'En ejecución', montoCotizado: 100000, ventas: [], oc: '', nv: '' }]
+  const r = sincronizarVentasConOT(ots, { 'Santa Rosa': [{ id: 'f1', numero: '2201', ot: '900', oc: '4500321', nv: 'NV-5', neto: '50000', estado: 'Pendiente', fecha_emision: '2026-12-01' }] }, { hoy: '2026-12-17' })
+  assert.equal(r.ots[0].oc, '4500321'); assert.equal(r.ots[0].nv, 'NV-5'); assert.equal(r.ots[0].ventas[0].oc, '4500321')
+  assert.ok(r.cambios.some(c => c.accion === 'OC/NV anotadas'))
+  const r2 = sincronizarVentasConOT(r.ots, { 'Santa Rosa': [{ id: 'f1', numero: '2201', ot: '900', oc: '4500321', nv: 'NV-5', neto: '50000', estado: 'Pendiente', fecha_emision: '2026-12-01' }] }, { hoy: '2026-12-17' })
+  assert.equal(r2.ots, r.ots, 'segunda pasada no cambia nada')
 })
