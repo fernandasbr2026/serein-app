@@ -4,6 +4,8 @@ import { Plus, Trash2, X, Truck, ReceiptText, CalendarClock, CalendarDays, Trend
 import { OC_SEED } from './ordenes-compra-data.js'
 import { ocTotal } from './OrdenesCompraModule.jsx'
 import { pullState, pushState } from './sync.js'
+import { AlarmasPagosProveedor } from './AlarmasPanel.jsx'
+import { esContadoOC, vencimientoOC as vencOCAlarma } from './alarmas.js'
 
 // ============================================================
 // MÓDULO: Proveedores, Pagos y Calendario de Flujo de Caja
@@ -474,24 +476,27 @@ function PagosDoc({ doc, actualizar }) {
 // ============================================================
 // 4) CALENDARIO DE PAGOS (agrupado por fecha, con filtros)
 // ============================================================
+// OC a crédito pendientes como ítems del calendario (2026-12-17): antes solo salían los documentos cargados a mano en «Por pagar».
+const ocsComoDocs = pp => (pp.ocs || []).filter(o => o && !esContadoOC(o) && ocPorPagar(o)).map(o => ({ id: 'oc:' + o.id, proveedor: o.proveedor || '(sin proveedor)', tipo_doc: 'OC', numero: o.numero, area: o.area || '', fecha_vencimiento: vencOCAlarma(o) || '', total: ocTotal(o), pagos: [], esOC: true }))
 function SeccionCalendarioPagos({ pp }) {
-  const [rango, setRango] = useState('mes')
+  const [rango, setRango] = useState('quince')
   const [fArea, setFArea] = useState('')
   const [fProv, setFProv] = useState('')
 
   const items = useMemo(() => {
     const h = hoy()
-    return pp.docs.filter(d => !d.anulado && saldoDe(d) > 0).filter(d => {
+    return [...pp.docs, ...ocsComoDocs(pp)].filter(d => !d.anulado && saldoDe(d) > 0 && d.fecha_vencimiento).filter(d => {
       if (fArea && d.area !== fArea) return false
       if (fProv && d.proveedor !== fProv) return false
       const v = d.fecha_vencimiento
       if (rango === 'vencidos') return v < h
       if (rango === 'semana') return v >= h && v <= sumarDias(h, 7)
+      if (rango === 'quince') return v <= sumarDias(h, 15)
       if (rango === 'mes') return mesDe(v) === mesDe(h)
       if (rango === 'proximos') return v >= h && v <= sumarDias(h, 3)
       return true
     }).sort((a, b) => a.fecha_vencimiento.localeCompare(b.fecha_vencimiento))
-  }, [pp.docs, rango, fArea, fProv])
+  }, [pp.docs, pp.ocs, rango, fArea, fProv])
 
   const porFecha = useMemo(() => {
     const g = {}
@@ -505,7 +510,7 @@ function SeccionCalendarioPagos({ pp }) {
   return (
     <div>
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
-        {btn('todos', 'Todos')}{btn('mes', 'Este mes')}{btn('semana', 'Próx. 7 días')}{btn('proximos', 'Próx. 3 días')}{btn('vencidos', 'Vencidos')}
+        {btn('todos', 'Todos')}{btn('quince', 'Próx. 15 días + vencidos')}{btn('mes', 'Este mes')}{btn('semana', 'Próx. 7 días')}{btn('proximos', 'Próx. 3 días')}{btn('vencidos', 'Vencidos')}
         <select style={inp} value={fArea} onChange={e => setFArea(e.target.value)}><option value="">Todas las áreas</option>{AREAS.map(a => <option key={a}>{a}</option>)}</select>
         <select style={inp} value={fProv} onChange={e => setFProv(e.target.value)}><option value="">Todos los proveedores</option>{pp.proveedores.map(p => <option key={p.id}>{p.nombre}</option>)}</select>
       </div>
@@ -525,7 +530,7 @@ function SeccionCalendarioPagos({ pp }) {
             <div style={{ padding: '6px 16px 10px' }}>
               {docs.map(d => (
                 <div key={d.id} style={{ display: 'flex', justifyContent: 'space-between', padding: '5px 0', fontSize: 13, borderBottom: '1px solid #F2F4F7' }}>
-                  <span>{d.proveedor} <span style={{ color: C.gris, fontSize: 12 }}>· {d.tipo_doc} {d.numero} · {d.area}</span></span>
+                  <span>{d.proveedor} <span style={{ color: C.gris, fontSize: 12 }}>· {d.tipo_doc} {d.numero} · {d.area}{d.esOC ? ' · a crédito' : ''}</span></span>
                   <span style={{ fontWeight: 600 }}>{clp(saldoDe(d))}</span>
                 </div>
               ))}
@@ -907,6 +912,7 @@ function SeccionResumen({ pp }) {
   if (r.cobrosVencidos > 0) alertas.push({ txt: `Tienes ${clp(r.cobrosVencidos)} en cobros atrasados de clientes.`, col: C.rojo })
   return (
     <div>
+      <AlarmasPagosProveedor ocs={pp.ocs || []} />
       {alertas.map((a, i) => (
         <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 8, background: '#fff', borderLeft: `4px solid ${a.col}`, border: '1px solid #DFE4EA', padding: '10px 14px', marginBottom: 8, fontSize: 13 }}>
           <AlertTriangle size={16} color={a.col} /> <span><b>Atención:</b> {a.txt}</span>

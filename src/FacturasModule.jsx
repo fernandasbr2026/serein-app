@@ -11,6 +11,8 @@ import { ocultarFacturasDeLibro } from './facturasOcultas.js'
 import { descargarInformeCobranza as descargarInformeCobranzaPDF } from './informeCobranzaPDF.js'
 import { supabase } from './supabase.js'
 import { fileToBase64 } from './protocolo-pdf.js'
+import { CobrosPorVencer } from './AlarmasPanel.jsx'
+import { diasParaVencer, textoDiasParaVencer } from './vencimientos.js'
 import { PLAZOS_SUGERIDOS, PLAZO_POR_DEFECTO, PLAZO_MAX, plazoValido, sumarDias, vencimientoPorPlazo, vencimientoAlCambiarEmision, conFechasCoherentes, plazoDe } from './vencimientos.js'
 export { FACTURAS_SEED } from './facturas-data.js'
 const CONDICIONES_DIAS = [{ label: '30 días', dias: 30 }, { label: '45 días', dias: 45 }, { label: '60 días', dias: 60 }, { label: '90 días', dias: 90 }]
@@ -236,7 +238,7 @@ function FlujoPorPercibir({ lista }) {
     </div>
   )
 }
-export default function FacturasModule({ area, facturas, setFacturas, params = { factoring: [] }, comisionPct = 0, setComisionPct = () => {}, ppmPct = 2, setPpmPct = () => {}, clientesSugeridos = [], proyectos = [], ots = [] }) {
+export default function FacturasModule({ area, facturas, setFacturas, params = { factoring: [] }, comisionPct = 0, setComisionPct = () => {}, ppmPct = 2, setPpmPct = () => {}, clientesSugeridos = [], proyectos = [], ots = [], clientes = [] }) {
   const lista = (facturas && facturas[area]) || []
   const esIstria = area === 'Istria'
   const dlId = 'dl-cli-' + norm(area).replace(/\s/g, '')
@@ -610,6 +612,7 @@ export default function FacturasModule({ area, facturas, setFacturas, params = {
   return (
     <div style={{ marginTop: 16 }}>
       <FlujoPorPercibir lista={lista} />
+      <CobrosPorVencer lista={lista} area={area} clientes={clientes} onAviso={(x, aviso) => guardarCambiosFactura(x.id, { avisosCobro: [...(x.avisosCobro || []), aviso].slice(-20) })} />
       <div style={{ background: '#fff', border: '1px solid #DFE4EA', borderTop: `3px solid ${C.teal}` }}>
         <div style={{ padding: '12px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, borderBottom: '1px solid #DFE4EA' }}>
           <span style={{ fontFamily: SEREIN.fontDisplay, fontWeight: 600, fontSize: 14, textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: 6 }}><Receipt size={15} /> Facturas · {area}</span>
@@ -838,6 +841,9 @@ export default function FacturasModule({ area, facturas, setFacturas, params = {
                           {CONDICIONES_DIAS.map(cd => <option key={cd.dias} value={cd.dias}>{cd.label}</option>)}
                         </select>
                         <input placeholder="Días mora" value={x.diasMora || ''} onChange={e => actualizar(x.id, 'diasMora', num(e.target.value))} style={{ ...inp, width: 90 }} />
+                        <label style={{ display: 'flex', alignItems: 'center', gap: 4, color: C.gris }}>Cesión <input type="date" value={x.fechaCesion || ''} onChange={e => actualizar(x.id, 'fechaCesion', e.target.value)} style={inp} title="Fecha en que se cedió la factura al factoring" /></label>
+                        {fSel && <span style={{ color: C.gris }} title="Tasas de la entidad (Parámetros › Factoring)">Tasa <b>{fSel.tasa}%</b>/mes · mora <b>{fSel.tasaMora}%</b>/mes · costo op {clp(fSel.costoOp || 0)}</span>}
+                        {x.vencimiento && (() => { const d = diasParaVencer(x.vencimiento); return <span style={{ color: d !== null && d < 0 ? C.rojo : d !== null && d <= 15 ? '#C2570B' : C.gris, fontWeight: 600 }}>Vence {x.vencimiento.slice(8, 10)}/{x.vencimiento.slice(5, 7)} · {textoDiasParaVencer(d)}{d !== null && d < 0 ? ' (mora al factoring)' : ''}</span> })()}
                         <span style={{ color: C.rojo, fontWeight: 600 }}>Descuento factoring: {clp(perd ? perd.total : 0)}</span>
                         <span style={{ color: C.gris }}>(interés {clp(perd ? perd.interes : 0)} + costo op {clp(perd ? perd.costoOp : 0)}{perd && perd.mora ? ` + mora ${clp(perd.mora)}` : ''}) → Neto a recibir: <b style={{ color: C.carbon }}>{clp(montoFacturaDe(x) - (perd ? perd.total : 0))}</b></span>
                       </div>
