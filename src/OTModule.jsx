@@ -13,6 +13,7 @@ import { costoMOdeOT } from './ManoObraModule.jsx'
 import { costoComprasOpDeOT } from './ComprasOperativasModule.jsx'
 import Paginador, { paginar } from './Paginador.jsx'
 import { pullState, pushState } from './sync.js'
+import { conAutomatismos, autoEstadoOT } from './ventasOT.js'
 import { anotarEnOC } from './otAutomaticas.js'
 import { mismaOC, proyectoPosible } from './ocAuto.js'
 import { sumarDiasHabiles, diasHabilesHasta } from './plazos.js'
@@ -3860,8 +3861,10 @@ export default function OTModule({ areasPermitidas = ['Santa Rosa', 'Istria'], o
     try { const f = JSON.parse(localStorage.getItem('serein_ots') || 'null'); if (Array.isArray(f) && f.length) return f } catch (e) {}
     return otsAll
   }
+  // Automatismos (ventasOT.js): escribir producción en una OT «Cotizada» la pasa a «En ejecución»;
+  // facturación completa → «Facturada»; todo cobrado → «Cerrada». Se aplican en cada punto de escritura.
   const actualizar = (id, cambios) => {
-    const nuevo = baseFresca().map(o => o.id === id ? { ...o, ...cambios } : o)
+    const nuevo = baseFresca().map(o => o.id === id ? conAutomatismos({ ...o, ...cambios }, Object.keys(cambios || {})) : o)
     try { localStorage.setItem('serein_ots', JSON.stringify(nuevo)) } catch (e) {}
     setOts(nuevo)
     pushState()
@@ -3972,7 +3975,7 @@ export default function OTModule({ areasPermitidas = ['Santa Rosa', 'Istria'], o
     let fresco = null
     try { fresco = JSON.parse(localStorage.getItem('serein_ots') || 'null') } catch (e) {}
     const base = Array.isArray(fresco) ? fresco : otsAll
-    const nuevo = base.map(o => o.id === id ? { ...o, [campo]: [...(o[campo] || []), item] } : o)
+    const nuevo = base.map(o => o.id === id ? conAutomatismos({ ...o, [campo]: [...(o[campo] || []), item] }, [campo]) : o)
     try { localStorage.setItem('serein_ots', JSON.stringify(nuevo)) } catch (e) {}
     setOts(nuevo)
     pushState()
@@ -3991,7 +3994,7 @@ export default function OTModule({ areasPermitidas = ['Santa Rosa', 'Istria'], o
     let fresco = null
     try { fresco = JSON.parse(localStorage.getItem('serein_ots') || 'null') } catch (e) {}
     const base = Array.isArray(fresco) ? fresco : otsAll
-    const nuevo = base.map(o => o.id === id ? { ...o, protocolos: cambios.protocolos } : o)
+    const nuevo = base.map(o => o.id === id ? conAutomatismos({ ...o, protocolos: cambios.protocolos }, ['protocolos']) : o)
     try { localStorage.setItem('serein_ots', JSON.stringify(nuevo)) } catch (e) {}
     setOts(nuevo)
     pushState()
@@ -4020,7 +4023,7 @@ export default function OTModule({ areasPermitidas = ['Santa Rosa', 'Istria'], o
       const existentes = o.protocolos || []
       const idx = existentes.findIndex(x => x.id === protocolo.id)
       const protocolos = idx >= 0 ? existentes.map((x, i) => i === idx ? protocolo : x) : [...existentes, protocolo]
-      return { ...o, protocolos }
+      return conAutomatismos({ ...o, protocolos }, ['protocolos'])
     })
     try { localStorage.setItem('serein_ots', JSON.stringify(nuevo)) } catch (e) {}
     setOts(nuevo)
@@ -4035,7 +4038,7 @@ export default function OTModule({ areasPermitidas = ['Santa Rosa', 'Istria'], o
     let fresco = null
     try { fresco = JSON.parse(localStorage.getItem('serein_ots') || 'null') } catch (e) {}
     const base = Array.isArray(fresco) ? fresco : otsAll
-    const nuevo = base.map(o => o.id === id ? { ...o, marcasEsperadas } : o)
+    const nuevo = base.map(o => o.id === id ? conAutomatismos({ ...o, marcasEsperadas }, ['marcasEsperadas']) : o)
     try { localStorage.setItem('serein_ots', JSON.stringify(nuevo)) } catch (e) {}
     setOts(nuevo)
     pushState()
@@ -4067,7 +4070,7 @@ export default function OTModule({ areasPermitidas = ['Santa Rosa', 'Istria'], o
   }, [])
 
   const cambiarEstado = (id, nuevoEstado) => {
-    escribir(xs => xs.map(o => o.id === id ? { ...o, estado: nuevoEstado, ...(nuevoEstado === 'Cerrada' ? { fechaCierre: hoy() } : {}) } : o))
+    escribir(xs => xs.map(o => o.id === id ? { ...o, estado: nuevoEstado, estadoFijado: true, estadoAuto: '', ...(nuevoEstado === 'Cerrada' ? { fechaCierre: hoy() } : {}) } : o))
   }
 
   const agregarVenta = (id, venta) => {
@@ -4076,7 +4079,7 @@ export default function OTModule({ areasPermitidas = ['Santa Rosa', 'Istria'], o
       window.alert(`El N° de factura ${folio} ya está registrado en otra OT. Revisa antes de guardar.`)
       return false
     }
-    escribir(xs => xs.map(o => o.id === id ? { ...o, ventas: [...(o.ventas || []), venta] } : o))
+    escribir(xs => xs.map(o => { if (o.id !== id) return o; const n = { ...o, ventas: [...(o.ventas || []), venta] }; return { ...n, ...autoEstadoOT(n) } }))
     return true
   }
 

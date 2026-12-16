@@ -110,22 +110,34 @@ function base64ABytes(b64: string): Uint8Array {
 }
 
 // ¿El mismo documento ya entró por otra casilla? (un cliente suele escribir a varias casillas de Serein a la vez)
-async function yaExiste(sbUrl: string, sbHeaders: Record<string, string>, tipo: string, d: any): Promise<boolean> {
+// Devuelve la fila anterior (o null). Si el documento nuevo trae otros montos / detalle / NV, es una VERSIÓN NUEVA
+// de la misma OC (los clientes las modifican): se guarda confirmada, hereda la OT de la anterior y la anterior queda
+// reemplazada. Si es idéntico, es la misma OC llegada por otra casilla y se descarta como repetida (2026-12-17).
+async function yaExiste(sbUrl: string, sbHeaders: Record<string, string>, tipo: string, d: any): Promise<any | null> {
   const numero = tipo === "oc" ? texto(d.numeroOC) : texto(d.folioCotizacion);
-  if (!numero) return false;
+  if (!numero) return null;
   const campo = tipo === "oc" ? "numero_oc" : "folio_cotizacion";
   const rut = texto(d.rutCliente), cliente = texto(d.cliente);
   let filtro = "";
   if (rut) filtro = "&rut_cliente=eq." + encodeURIComponent(rut);
   else if (cliente) filtro = "&cliente=ilike." + encodeURIComponent(cliente);
-  else return false;
-  const r = await fetch(sbUrl + "/rest/v1/correo_documentos?select=id&tipo=eq." + tipo + "&" + campo + "=eq." + encodeURIComponent(numero) + "&estado=neq.descartado" + filtro + "&limit=1", { headers: sbHeaders });
-  if (!r.ok) return false;
+  else return null;
+  const r = await fetch(sbUrl + "/rest/v1/correo_documentos?select=id,estado,neto,iva,total,detalle,nv,fecha_correo,fecha_documento,ot_numero,ot_id,ot_omitir,confirmado_por&tipo=eq." + tipo + "&" + campo + "=eq." + encodeURIComponent(numero) + "&estado=neq.descartado" + filtro + "&order=fecha_correo.desc&limit=1", { headers: sbHeaders });
+  if (!r.ok) return null;
   const filas = await r.json();
-  return Array.isArray(filas) && filas.length > 0;
+  return Array.isArray(filas) && filas.length > 0 ? filas[0] : null;
+}
+const mismoMonto = (a: any, b: any) => (a == null && b == null) || (a != null && b != null && Math.abs(Number(a) - Number(b)) <= 1);
+const normTexto = (t: any) => String(t || "").toLowerCase().replace(/\s+/g, " ").trim();
+function esVersionNueva(previo: any, d: any, neto: any, total: any): boolean {
+  if (!previo) return false;
+  if (!mismoMonto(previo.neto, neto) || !mismoMonto(previo.total, total)) return true;
+  if (texto(d.nv) && normTexto(d.nv) !== normTexto(previo.nv)) return true;
+  if (texto(d.detalle) && previo.detalle && normTexto(d.detalle) !== normTexto(previo.detalle)) return true;
+  return false;
 }
 
-const nombreSeguro = (n: string) => (n || "adjunto").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 120);
+const nombreSeguro = (n: string) => (n || "adjunto").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 120);
 
 async function leerConIA(apiKey: string, m: any) {
   const adjuntos = (m.adjuntos || []).filter((a: any) => a && a.base64);
@@ -330,8 +342,13 @@ Deno.serve(async (req) => {
           const cuadra = neto != null && iva != null && total != null ? Math.abs(neto + iva - total) <= Math.max(2, total * 0.01) : total != null || neto != null;
           const clienteOk = !!texto(d.cliente);
           const numeroOk = d.tipo === "oc" ? !!texto(d.numeroOC) : !!texto(d.folioCotizacion);
-          const repetida = await yaExiste(sbUrl, sbHeaders, d.tipo, d);
+          const anterior = await yaExiste(sbUrl, sbHeaders, d.tipo, d);
+          const version = d.tipo === "oc" && esVersionNueva(anterior, d, neto, total);
+          // Si el correo nuevo es MÁS ANTIGUO que la versión ya guardada, lo que llegó es una versión vieja: se descarta.
+          const masVieja = version && anterior && anterior.fecha_correo && m.fecha && String(m.fecha) < String(anterior.fecha_correo);
+          const repetida = !!anterior && (!version || masVieja);
           const auto = d.confianza === "alta" && cuadra && clienteOk && numeroOk && !repetida;
+          const heredaOT = version && !masVieja && anterior ? { ot_numero: anterior.ot_numero && !String(anterior.ot_numero).startsWith("pendiente:") ? anterior.ot_numero : null, ot_id: anterior.ot_id || null, ot_omitir: !!anterior.ot_omitir } : {};
 
           // PDF al bucket privado (si falla, el documento igual se guarda sin PDF)
           let pdfPath: string | null = null;
@@ -352,8 +369,10 @@ Deno.serve(async (req) => {
             gmail_id: String(m.id),
             adjunto: archivo,
             tipo: d.tipo,
-            estado: repetida ? "descartado" : auto ? "confirmado" : "por_revisar",
-            confirmado_por: auto ? "auto" : null,
+            // Versión nueva de una OC ya confirmada: queda confirmada también (hereda la revisión que ya se hizo).
+            estado: repetida ? "descartado" : (auto || (version && anterior && anterior.estado === "confirmado")) ? "confirmado" : "por_revisar",
+            confirmado_por: auto ? "auto" : (version && anterior && anterior.estado === "confirmado") ? "auto-version" : null,
+            ...(version && !masVieja && anterior ? { reemplaza_id: anterior.id, ...heredaOT } : {}),
             confianza: texto(d.confianza),
             fecha_correo: m.fecha || null,
             fecha_documento: aFecha(d.fechaDocumento),
@@ -364,7 +383,7 @@ Deno.serve(async (req) => {
             detalle: texto(d.detalle),
             neto, iva, total,
             moneda: texto(d.moneda) || "CLP",
-            notas: repetida ? "Repetida: este documento ya estaba leído desde otra casilla." : texto(d.notas),
+            notas: repetida ? (masVieja ? "Versión anterior de una OC que ya está guardada con una fecha más reciente." : "Repetida: este documento ya estaba leído desde otra casilla.") : version && anterior ? ("Versión nueva de la OC (antes neto " + (anterior.neto == null ? "—" : anterior.neto) + ", total " + (anterior.total == null ? "—" : anterior.total) + "). " + (texto(d.notas) || "")).trim() : texto(d.notas),
             buzon: texto(m.buzon),
             pdf_path: pdfPath,
             datos_ia: d,
@@ -378,6 +397,16 @@ Deno.serve(async (req) => {
             body: JSON.stringify(filas),
           });
           if (!ins.ok) throw new Error("No se pudo guardar en la base: " + (await ins.text()).slice(0, 300));
+          // La versión anterior de una OC modificada queda descartada como «reemplazada» (la nueva manda).
+          for (const f of filas) {
+            if (!f.reemplaza_id) continue;
+            try {
+              const nueva = await fetch(sbUrl + "/rest/v1/correo_documentos?select=id&gmail_id=eq." + encodeURIComponent(f.gmail_id) + "&adjunto=eq." + encodeURIComponent(f.adjunto) + "&limit=1", { headers: sbHeaders });
+              const nf = nueva.ok ? await nueva.json() : [];
+              const nuevoId = Array.isArray(nf) && nf[0] ? nf[0].id : null;
+              await fetch(sbUrl + "/rest/v1/correo_documentos?id=eq." + f.reemplaza_id, { method: "PATCH", headers: { ...sbHeaders, "Content-Type": "application/json", Prefer: "return=minimal" }, body: JSON.stringify({ estado: "descartado", reemplazada_por: nuevoId, reemplazada_en: new Date().toISOString(), notas: "Reemplazada por una versión más nueva de la misma OC recibida el " + String(m.fecha || "").slice(0, 10) + ".", actualizado_en: new Date().toISOString() }) });
+            } catch (_e) { /* la nueva ya quedó guardada; la anterior se puede descartar a mano */ }
+          }
         }
         r.ok = true; r.guardados = filas.length;
         await anotarVisto(sbUrl, sbHeaders, { gmail_id: String(m.id), buzon: texto(m.buzon), estado: filas.length ? "ok" : "sin_documentos", intentos: (previo?.intentos || 0) + 1, adjuntos_hash: huella, documentos: filas.length, error: null });
