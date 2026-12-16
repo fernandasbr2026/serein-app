@@ -1116,7 +1116,9 @@ export default function CotizacionesModule({ cotizaciones = [], setCotizaciones 
   }
   const setEstadoCot = (c, nuevo) => { if (nuevo === 'Aprobada' && c.estado !== 'Aprobada') setAproCot(c); else updateCot(c.id, { estado: nuevo }) }
 
-  const mostradas = cotizaciones.filter(c => !busca || (String(c.folio) + ' ' + (c.cliente || '')).toLowerCase().includes(busca.toLowerCase()))
+  // También por OC/NV: se buscan en las OT que nacieron de la cotización (ot.cotizacion = 'COT <folio>').
+  const ocNvDeCot = c => (ots || []).filter(o => String(c.folio || '').trim() && (o.numero === 'OT-' + c.folio || String(o.cotizacion || '').replace(/\D/g, '') === String(c.folio).replace(/\D/g, ''))).map(o => (o.oc || '') + ' ' + (o.nv || '')).join(' ')
+  const mostradas = cotizaciones.filter(c => !busca || (String(c.folio) + ' ' + (c.cliente || '') + ' ' + ocNvDeCot(c)).toLowerCase().includes(busca.toLowerCase()))
     .sort((a, b) => (parseInt(String(b.folio).replace(/\D/g, ''), 10) || 0) - (parseInt(String(a.folio).replace(/\D/g, ''), 10) || 0))
   const [page, setPage] = useState(1)
   const pg = paginar(mostradas, page)
@@ -1154,7 +1156,7 @@ export default function CotizacionesModule({ cotizaciones = [], setCotizaciones 
         <button onClick={() => setCreando(true)} style={{ background: C.teal, color: '#fff', border: 'none', padding: '9px 16px', cursor: 'pointer', fontSize: 13, fontFamily: SEREIN.fontDisplay, fontWeight: 600, textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: 6 }}><Plus size={15} /> Nueva cotización</button>
         <div style={{ display: 'flex', alignItems: 'center', gap: 4, border: '1px solid #DFE4EA', padding: '2px 6px' }}>
           <Search size={13} color={C.gris} />
-          <input value={busca} list="dl-cot-busca" onChange={e => setBusca(e.target.value)} placeholder="Buscar folio/cliente…" style={{ border: 'none', outline: 'none', fontSize: 12.5, width: 170 }} />
+          <input value={busca} list="dl-cot-busca" onChange={e => setBusca(e.target.value)} placeholder="Buscar folio/cliente/OC…" style={{ border: 'none', outline: 'none', fontSize: 12.5, width: 170 }} />
           <datalist id="dl-cot-busca">{nombresBusca.map(n => <option key={n} value={n} />)}</datalist>
         </div>
         <button onClick={() => { setRep(v => !v); setRepCliente('') }} style={{ background: C.carbon, color: '#fff', border: 'none', padding: '8px 14px', cursor: 'pointer', fontSize: 12.5, display: 'flex', alignItems: 'center', gap: 6 }}><Download size={14} /> Informe Excel</button>

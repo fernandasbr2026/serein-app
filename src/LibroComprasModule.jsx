@@ -365,9 +365,9 @@ export default function LibroComprasModule({ esGerencia = true, ots = [], factor
     if (mes && (r.emission_date || '').slice(0, 7) !== mes) return false
     if (tipo && r.document_type !== tipo) return false
     if (area && (r.centro_costo || '') !== area) return false
-    if (q) { const t = (r.provider_name + ' ' + r.provider_rut + ' ' + r.document_number).toLowerCase(); if (!t.includes(q.toLowerCase())) return false }
+    if (q) { const oc = ocDeFactura(ocsTodas, r); const t = (r.provider_name + ' ' + r.provider_rut + ' ' + r.document_number + ' ' + (oc ? 'oc ' + oc.numero : '')).toLowerCase(); if (!t.includes(q.toLowerCase())) return false }
     return true
-  }), [todas, mes, tipo, area, q, verOcultas])
+  }), [todas, mes, tipo, area, q, verOcultas, ocsTodas])
 
   const toggleSel = id => setSel(s => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n })
   const toggleTodas = () => setSel(s => s.size === filtradas.length ? new Set() : new Set(filtradas.map(r => r.id)))
@@ -566,7 +566,7 @@ export default function LibroComprasModule({ esGerencia = true, ots = [], factor
       </div>
 
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
-        <input style={{ ...ip, flex: '2 1 200px' }} placeholder="Buscar proveedor, RUT o folio..." value={q} onChange={e => setQ(e.target.value)} />
+        <input style={{ ...ip, flex: '2 1 200px' }} placeholder="Buscar proveedor, RUT, folio o N° de OC..." value={q} onChange={e => setQ(e.target.value)} />
         <select style={{ ...ip, flex: '1 1 120px' }} value={mes} onChange={e => setMes(e.target.value)}>
           <option value="">Todos los meses</option>
           {meses.map(m => <option key={m} value={m}>{mesLabel(m)}</option>)}

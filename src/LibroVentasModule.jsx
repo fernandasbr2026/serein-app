@@ -337,7 +337,7 @@ export default function LibroVentasModule({ ots = [], proyectos = [], facturas =
     if (tipo && r.document_type !== tipo) return false
     if (fArea && (r.area || '') !== fArea) return false
     if (soloRepetidas && !rev.idsRepetidos.has(r.id)) return false
-    if (q) { const t = ((r.client_name || '') + ' ' + (r.client_rut || '') + ' ' + (r.document_number || '') + ' ' + (r.ot_id || '')).toLowerCase(); if (!t.includes(q.toLowerCase())) return false }
+    if (q) { const t = ((r.client_name || '') + ' ' + (r.client_rut || '') + ' ' + (r.document_number || '') + ' ' + (r.ot_id || '') + ' ' + (r.oc || '') + ' ' + (r.nv || '')).toLowerCase(); if (!t.includes(q.toLowerCase())) return false }
     return true
   // De más reciente a más antigua: fecha de emisión, y a igual fecha, N° de documento.
   }).sort((a, b) => (soloRepetidas ? (rev.orden.get(a.id) - rev.orden.get(b.id)) : 0) || String(b.emission_date || '').localeCompare(String(a.emission_date || '')) || String(b.document_number || '').localeCompare(String(a.document_number || ''), undefined, { numeric: true })), [todas, mes, tipo, fArea, q, verOcultas, soloRepetidas, rev])
@@ -676,7 +676,7 @@ export default function LibroVentasModule({ ots = [], proyectos = [], facturas =
       {verFaltantes && <PanelFaltantes faltantes={rev.faltantes} onAgregar={agregarFolioFaltante} />}
 
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
-        <input style={{ ...ip, flex: '2 1 220px' }} placeholder="Buscar cliente, RUT, folio u OT..." value={q} onChange={e => setQ(e.target.value)} />
+        <input style={{ ...ip, flex: '2 1 220px' }} placeholder="Buscar cliente, RUT, folio, OT, OC o NV..." value={q} onChange={e => setQ(e.target.value)} />
         <select style={{ ...ip, flex: '1 1 120px' }} value={mes} onChange={e => setMes(e.target.value)}><option value="">Todos los meses</option>{meses.map(m => <option key={m} value={m}>{mesLabel(m)}</option>)}</select>
         <select style={{ ...ip, flex: '1 1 120px' }} value={fArea} onChange={e => setFArea(e.target.value)}><option value="">Todas las areas</option>{AREAS.map(a => <option key={a} value={a}>{a}</option>)}</select>
         <select style={{ ...ip, flex: '1 1 120px' }} value={tipo} onChange={e => setTipo(e.target.value)}><option value="">Todos los tipos</option>{tipos.map(t => <option key={t} value={t}>{t}</option>)}</select>

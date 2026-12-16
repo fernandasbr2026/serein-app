@@ -82,7 +82,7 @@ export default function ConciliacionBancaria({ movimientos = [], setMovimientos 
   const candidatas = useMemo(() => {
     if (!sel) return []
     const lista = (sug && sug.candidatas && sug.candidatas.length ? sug.candidatas : [])
-    const extra = buscar.trim() ? documentos.filter(d => d.tipo === tipoDoc && !lista.includes(d) && saldoDoc(d) > 0 && (d.folio.includes(buscar.trim()) || (d.nombre || '').toLowerCase().includes(buscar.trim().toLowerCase()) || rutN(d.rut).includes(rutN(buscar)))).slice(0, 12) : []
+    const extra = buscar.trim() ? documentos.filter(d => d.tipo === tipoDoc && !lista.includes(d) && saldoDoc(d) > 0 && (d.folio.includes(buscar.trim()) || (d.nombre || '').toLowerCase().includes(buscar.trim().toLowerCase()) || rutN(d.rut).includes(rutN(buscar)) || (() => { const oc = (d.tipo === 'compra' && pp && pp.ocs) ? ocDeFactura(pp.ocs, d._r) : null; return !!oc && String(oc.numero).toLowerCase().includes(buscar.trim().toLowerCase()) })() || String(d.oc || '').toLowerCase().includes(buscar.trim().toLowerCase()))).slice(0, 12) : []
     const marc = marcadas.map(k => { const [t, id] = k.split(':'); return docPorId(t, id) }).filter(Boolean).filter(d => !lista.includes(d) && !extra.includes(d))
     return [...marc, ...lista, ...extra]
   }, [sel, sug, buscar, documentos, marcadas])
@@ -275,7 +275,7 @@ export default function ConciliacionBancaria({ movimientos = [], setMovimientos 
                     {sug && sug.docs.includes(d) && <span style={{ fontSize: 10.5, fontWeight: 800, padding: '3px 7px', borderRadius: 5, background: '#E6F5EA', color: '#1B9E5D', whiteSpace: 'nowrap' }}>{sug.motivo.split(' ·')[0]}</span>}
                   </label>) })}
                 </div>
-                <input value={buscar} onChange={e => setBuscar(e.target.value)} placeholder={'Buscar otra factura por folio, ' + (tipoDoc === 'compra' ? 'proveedor' : 'cliente') + ' o RUT…'} style={{ width: '100%', padding: '6px 8px', border: '1px solid ' + C.border, borderRadius: 4, fontSize: 12, marginTop: 4 }} />
+                <input value={buscar} onChange={e => setBuscar(e.target.value)} placeholder={'Buscar otra factura por folio, OC, ' + (tipoDoc === 'compra' ? 'proveedor' : 'cliente') + ' o RUT…'} style={{ width: '100%', padding: '6px 8px', border: '1px solid ' + C.border, borderRadius: 4, fontSize: 12, marginTop: 4 }} />
                 {elegidos.length > 0 && (<>
                   <div style={{ background: dif === 0 ? '#F1FBF4' : '#FFF7F0', borderLeft: '3px solid ' + (dif === 0 ? C.green : C.orange), padding: '8px 12px', borderRadius: '0 6px 6px 0', fontSize: 12.5, margin: '10px 0' }}>
                     {elegidos.length === 1 ? 'La factura marcada' : 'Las ' + elegidos.length + ' marcadas'} {modo === 'completa' ? 'suman' : 'reciben'} <b>{clp(sumaAb)}</b>{dif === 0 ? <> = el movimiento del banco. <span style={PILL.conciliado}>cuadra</span></> : dif > 0 ? <> · el banco trae <b>{clp(dif)}</b> más{sel.tipo_movimiento === 'Cargo' ? ' (otra factura, comisión o pago adelantado)' : ''}</> : <> · el banco trae <b>{clp(-dif)}</b> menos{sel.tipo_movimiento === 'Abono' ? ' (costo de factoring o descuento)' : ' (pago parcial)'}</>}

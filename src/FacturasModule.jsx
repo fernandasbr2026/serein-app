@@ -496,7 +496,7 @@ export default function FacturasModule({ area, facturas, setFacturas, params = {
   // siempre arriba, sin importar si llegaron manuales o desde el Libro de
   // Ventas.
   const mostradas = lista.filter(x =>
-    (!busca || (norm(x.numero) + ' ' + norm(x.cliente) + ' ' + norm(x.ot)).includes(norm(busca))) &&
+    (!busca || (norm(x.numero) + ' ' + norm(x.cliente) + ' ' + norm(x.ot) + ' ' + norm(x.oc) + ' ' + norm(x.nv) + ' ' + norm(x.cc)).includes(norm(busca))) &&
     (!fCli || x.cliente === fCli) &&
     (!fEst || x.estado === fEst) &&
     (!fMes || (x.fecha_emision || '').slice(0, 7) === fMes) &&
@@ -630,7 +630,7 @@ export default function FacturasModule({ area, facturas, setFacturas, params = {
             </span>
             <div style={{ display: 'flex', alignItems: 'center', gap: 4, border: '1px solid #DFE4EA', padding: '2px 6px' }}>
               <Search size={13} color={C.gris} />
-              <input value={busca} onChange={e => setBusca(e.target.value)} placeholder="Buscar N°/cliente/OT…" style={{ border: 'none', outline: 'none', fontSize: 12.5, width: 130 }} />
+              <input value={busca} onChange={e => setBusca(e.target.value)} placeholder="Buscar N°/cliente/OT/OC/NV…" style={{ border: 'none', outline: 'none', fontSize: 12.5, width: 130 }} />
             </div>
             <select value={fCli} onChange={e => setFCli(e.target.value)} style={inp}><option value="">Todos los clientes</option>{clientesUnicos.map(c => <option key={c} value={c}>{c}</option>)}</select>
             <select value={fEst} onChange={e => setFEst(e.target.value)} style={inp}><option value="">Todos los estados</option>{ESTADOS.map(s => <option key={s} value={s}>{s}</option>)}</select>
