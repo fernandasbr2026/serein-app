@@ -965,7 +965,7 @@ export default function Dashboard({ perfil, email, onLogout }) {
             </>
           )
         })() : esModuloOT ? (
-          <OTModule areasPermitidas={areasOTUsuario} ots={ots} setOts={setOts} proyectos={proyectos} setProyectos={setProyectosSeguro} usuarioEmail={email} verValores={verValoresOT} clientes={contactos.clientes || []} ordenesCompra={pp.ocs || []} mo={mo} instrumentos={params.instrumentos} pp={pp} setPp={setPp} comprasOp={comprasOp} />
+          <OTModule areasPermitidas={areasOTUsuario} ots={ots} setOts={setOts} proyectos={proyectos} setProyectos={setProyectos} usuarioEmail={email} verValores={verValoresOT} clientes={contactos.clientes || []} ordenesCompra={pp.ocs || []} mo={mo} instrumentos={params.instrumentos} pp={pp} setPp={setPp} comprasOp={comprasOp} />
         ) : esModuloComprasOp && puedeVer('COMPRAS_OP') ? (
           <ComprasOperativasModule
             esGerencia={esGerencia}
