@@ -65,7 +65,26 @@ const _EMP_DEF_OC = { nombre: 'SERVICIOS REVESTIMIENTOS INDUSTRIALES SPA', rut: 
 function _empValOC(k, map) { try { const p = JSON.parse(localStorage.getItem('serein_params') || '{}'); const e = (p && p.empresa) || {}; const v = e[map]; return (v && String(v).trim()) || _EMP_DEF_OC[k] || '' } catch (x) { return _EMP_DEF_OC[k] || '' } }
 const EMPRESA_OC = {}
 ;[['nombre', 'razonSocial'], ['rut', 'rut'], ['giro', 'giro'], ['dir', 'direccion'], ['tel', 'telefono'], ['email', 'correo']].forEach(m => Object.defineProperty(EMPRESA_OC, m[0], { get() { return _empValOC(m[0], m[1]) }, enumerable: true }))
-function htmlOC(oc) {
+// Pedido de Gerencia (2026-12-18): la OC impresa debe decir a qué OT va y, si
+// la OT los tiene, la OC y la NV del cliente, para que el proveedor y la obra
+// puedan cruzar el documento sin entrar al ERP.
+function bloqueOTsOC(oc, otsInfo, esc) {
+  var dig = function (v) { return String(v == null ? '' : v).replace(/\D/g, '') };
+  var info = otsDeOC(oc);
+  if (!info.ots.length) return info.texto === 'Mensual' ? '<div class="infogrid"><div class="info-item"><span class="info-k">Orden de trabajo</span><span class="info-v">Compra mensual (sin OT)</span></div></div>' : '';
+  var filas = '';
+  for (var i = 0; i < info.ots.length; i++) {
+    var n = info.ots[i];
+    var ot = (otsInfo || []).find(function (o) { return o.numero === n || (dig(o.numero) && dig(o.numero) === dig(n)) }) || {};
+    var asig = (oc.asignaciones || []).find(function (a) { return String(a.ot || '').trim() === n });
+    var pct = asig && info.ots.length > 1 && pctNum(asig.pct) ? ' (' + pctNum(asig.pct) + '%)' : '';
+    var ref = [ot.oc ? 'OC cliente ' + ot.oc : '', ot.nv ? 'NV ' + ot.nv : ''].filter(Boolean).join(' · ');
+    filas += '<div class="info-item"><span class="info-k">Orden de trabajo</span><span class="info-v">' + esc(/^OT/i.test(n) ? n : 'OT-' + n) + pct + (ot.cliente ? ' · ' + esc(ot.cliente) : '') + '</span></div>';
+    filas += '<div class="info-item"><span class="info-k">OC / NV del cliente</span><span class="info-v">' + (ref ? esc(ref) : '—') + '</span></div>';
+  }
+  return '<div class="infogrid">' + filas + '</div>';
+}
+function htmlOC(oc, otsInfo) {
   var esc = function (s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') };
   var items = (oc.items && oc.items.length) ? oc.items : [{ codigo: '', producto: oc.detalle || oc.categoria || 'Compra a proveedor', cantidad: 1, precio: ocNeto(oc), comentario: '' }];
   var filas = ''; for (var i = 0; i < items.length; i++) { var it = items[i]; filas += '<tr><td>' + esc(it.codigo || '') + '</td><td><b>' + esc(it.producto || '') + '</b>' + (it.comentario ? '<br><span class="cmt">' + esc(it.comentario) + '</span>' : '') + '</td><td class="c">' + (num(it.cantidad) || 1) + '</td><td class="r">' + clp(it.precio) + '</td><td class="r">' + clp(itemTotalOC(it) || it.precio) + '</td></tr>' }
@@ -75,6 +94,7 @@ function htmlOC(oc) {
   s += '<div class="rhead"><div class="stripe"></div>' + (function(){var _l='';try{_l=localStorage.getItem('serein_logo')||''}catch(e){}return _l?'<img src="'+_l+'" style="height:44px;display:block"/>':'<div class="logo"><span class="lg-a">SEREIN</span><span class="lg-b">GROUP</span></div>';})() + '<div class="rh-mid"><div class="rh-title">ORDEN DE COMPRA</div><div class="rh-sub">SEREIN GROUP</div></div><div class="codebox"><div class="cb-row"><span class="cb-k">Folio N</span><span class="cb-v">' + esc(oc.numero || '') + '</span></div><div class="cb-row"><span class="cb-k">Emision</span><span class="cb-v">' + esc(oc.fecha || '') + '</span></div></div></div>';
   s += '<div class="emisor"><b>' + EMPRESA_OC.nombre + '</b> - RUT ' + EMPRESA_OC.rut + ' - ' + EMPRESA_OC.giro + ' - ' + EMPRESA_OC.dir + ' - Tel ' + EMPRESA_OC.tel + ' - ' + EMPRESA_OC.email + '</div>';
   s += '<div class="infogrid"><div class="info-item"><span class="info-k">Proveedor</span><span class="info-v">' + esc(oc.proveedor || '') + '</span></div><div class="info-item"><span class="info-k">R.U.T.</span><span class="info-v">' + esc(oc.rut || '') + '</span></div><div class="info-item"><span class="info-k">Direccion</span><span class="info-v">' + esc(oc.direccion || '') + '</span></div><div class="info-item"><span class="info-k">Despacho</span><span class="info-v">' + esc(oc.despacho || 'Santa Rosa 70, Lampa') + '</span></div><div class="info-item"><span class="info-k">Vencimiento</span><span class="info-v">' + esc(vencOC(oc)) + '</span></div><div class="info-item"><span class="info-k">Condicion de pago</span><span class="info-v">' + esc(cond) + '</span></div><div class="info-item"><span class="info-k">Centro de negocio</span><span class="info-v">' + esc(oc.area || '') + '</span></div><div class="info-item"><span class="info-k">Categoria</span><span class="info-v">' + esc(oc.categoria || '') + '</span></div></div>';
+  s += bloqueOTsOC(oc, otsInfo, esc);
   s += '<div class="sec-title">Detalle de la compra</div>';
   s += '<table class="dt"><thead><tr><th>Codigo</th><th>Producto o servicio</th><th>Cant.</th><th>Precio</th><th>Total</th></tr></thead><tbody>' + filas + '</tbody></table>';
   s += '<div class="tot"><table><tr><td class="tl">Neto</td><td class="tr">' + clp(ocNeto(oc)) + '</td></tr><tr><td class="tl">IVA 19%</td><td class="tr">' + clp(ocIva(oc)) + '</td></tr><tr><td class="tl big">Total</td><td class="tr"><span class="tot-badge">' + clp(ocTotal(oc)) + '</span></td></tr></table></div>';
@@ -83,10 +103,10 @@ function htmlOC(oc) {
   s += '<div class="rfooter"><div class="rf-navy"><span>Compromiso con la calidad</span><span>Seguridad en cada proceso</span><span>Excelencia en resultados</span></div><div class="rf-web">www.sereingroup.cl</div></div>';
   return s + '</div></body></html>';
 }
-export function descargarOCPDF(oc) {
+export function descargarOCPDF(oc, otsInfo) {
   const w = window.open('', '_blank')
   if (!w) { window.alert('Habilita las ventanas emergentes para descargar la OC.'); return }
-  w.document.write(htmlOC(oc)); w.document.close()
+  w.document.write(htmlOC(oc, otsInfo)); w.document.close()
   setTimeout(() => { w.focus(); w.print() }, 400)
 }
 export const ocPorPagar = oc => !['Pagada', 'Anulada'].includes(oc.estadoPago) && ocTotal(oc) > 0
@@ -235,7 +255,7 @@ function FilaOC({ oc, otsDisponibles, upd, onDelete, proveedores = PROVEEDORES_F
         <td style={{ padding: '4px 6px' }}><input type="date" value={v} onChange={e => upd(oc.id, { vencimiento: e.target.value })} style={{ ...inp, width: 132, padding: '5px 6px', color: vencido ? C.rojo : C.carbon }} /></td>
         <td style={{ padding: '4px 6px' }}><select value={oc.estadoPago} onChange={e => upd(oc.id, { estadoPago: e.target.value })} style={{ border: 'none', background: fondoEstado(oc.estadoPago), color: colorEstado(oc.estadoPago), padding: '4px 6px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>{ESTADOS_PAGO.map(x => <option key={x}>{x}</option>)}</select></td>
         <td style={{ padding: '4px 6px', whiteSpace: 'nowrap', textAlign: 'right', position: 'sticky', right: 0, background: vencido ? '#FDECDD' : '#fff', zIndex: 1, boxShadow: '-6px 0 6px -4px rgba(0,0,0,.12)' }}>
-          <button onClick={() => descargarOCPDF(oc)} title="Descargar OC (PDF)" style={{ background: C.azul, color: '#fff', border: 'none', cursor: 'pointer', padding: '4px 7px', marginRight: 4 }}><Download size={13} /></button>
+          <button onClick={() => descargarOCPDF(oc, otsInfo)} title="Descargar OC (PDF)" style={{ background: C.azul, color: '#fff', border: 'none', cursor: 'pointer', padding: '4px 7px', marginRight: 4 }}><Download size={13} /></button>
           <button onClick={() => setAbierta(!abierta)} title="Detalle, ítems y asignación a OT" style={{ background: 'none', border: '1px solid #DFE4EA', cursor: 'pointer', padding: '3px 6px', marginRight: 4 }}>{abierta ? <ChevronUp size={13} /> : <ChevronDown size={13} />}</button>
           <button onClick={() => window.confirm('¿Eliminar esta OC?') && onDelete(oc.id)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: C.rojo }}><Trash2 size={14} /></button>
         </td>
@@ -551,7 +571,7 @@ export default function OrdenesCompraModule({ pp = { ocs: [] }, setPp = () => {}
     } finally { setSubiendoXml(false); if (xmlRef.current) xmlRef.current.value = '' }
   }
   const otsDisponibles = [...new Set((ots || []).map(o => o.numero).filter(Boolean))]
-  const otsInfo = (ots || []).filter(o => o.numero).map(o => ({ numero: o.numero, m2: parseFloat(o.m2) || 0, cliente: o.cliente || '', estado: o.estado }))
+  const otsInfo = (ots || []).filter(o => o.numero).map(o => ({ numero: o.numero, m2: parseFloat(o.m2) || 0, cliente: o.cliente || '', estado: o.estado, oc: o.oc || '', nv: o.nv || '' }))
   // pp.ocs tambien lo escriben ProveedoresPagosModule.jsx y
   // generarOCPintura() en CotizacionesModule.jsx — antes de agregar o
   // eliminar una OC acá se trae lo más fresco de la nube, para no partir
