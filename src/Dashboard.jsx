@@ -273,6 +273,9 @@ export default function Dashboard({ perfil, email, onLogout }) {
   // Salto desde la ficha de una OT a Cubicaciones (evento que dispara OTModule).
   const [cubicar, setCubicar] = useState(null) // { ot, id }
   useEffect(() => { const f = e => { setCubicar({ ot: e.detail?.ot || null, id: e.detail?.id || null, t: Date.now() }); setAreaSel('CUBICACIONES') }; window.addEventListener('serein:cubicar', f); return () => window.removeEventListener('serein:cubicar', f) }, [])
+  // Salto desde CRM › WhatsApp a Cotizaciones con el formulario prellenado (evento que dispara WhatsAppChats).
+  const [cotWsp, setCotWsp] = useState(null)
+  useEffect(() => { const f = e => { setCotWsp({ ...(e.detail || {}), t: Date.now() }); setAreaSel('COTIZADOR') }; window.addEventListener('serein:cotizar-wsp', f); return () => window.removeEventListener('serein:cotizar-wsp', f) }, [])
 
   const esModuloProyectos = areaSel === 'GESTION_PROYECTOS'
   const esModuloOrganigrama = areaSel === 'ORGANIGRAMA'
@@ -1019,7 +1022,7 @@ export default function Dashboard({ perfil, email, onLogout }) {
             mo={mo}
           />
         ) : esModuloCot ? (
-          <CotizacionesModule cotizaciones={cotizaciones} setCotizaciones={setCotizaciones} ots={ots} setOts={setOts} pp={pp} setPp={setPp} clientes={contactos.clientes || []} onAddCliente={cli => {
+          <CotizacionesModule cotizaciones={cotizaciones} setCotizaciones={setCotizaciones} ots={ots} setOts={setOts} pp={pp} setPp={setPp} clientes={contactos.clientes || []} desdeWsp={cotWsp} onWspConsumido={() => setCotWsp(null)} onAddCliente={cli => {
             // Blindaje: si alguna vez llega un string suelto en vez de un
             // objeto {nombre,...} (como pasó hoy — tumbó toda la app con
             // un error de React al desarmar el string letra por letra con
