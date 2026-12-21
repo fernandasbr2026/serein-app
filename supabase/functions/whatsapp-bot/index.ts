@@ -29,8 +29,8 @@
 
 const GRAPH = "https://graph.facebook.com/v21.0";
 const MODEL = "claude-opus-5-5";
-const MAX_HISTORIAL = 30;           // mensajes que ve Claude por turno
-const ESPERA_RAFAGA_MS = 6000;      // espera antes de responder, por si el cliente sigue escribiendo
+const MAX_HISTORIAL = 16;           // mensajes que ve Claude por turno (menos historial = respuesta más rápida)
+const ESPERA_RAFAGA_MS = 2000;      // espera antes de responder, por si el cliente sigue escribiendo (Fernanda pidió rapidez)
 const MAX_ADJUNTO_MB = 8;           // más grande que esto no se manda a Claude (sí se guarda)
 const ZONA = "America/Santiago";
 
