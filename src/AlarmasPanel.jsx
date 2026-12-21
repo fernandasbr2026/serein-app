@@ -7,10 +7,10 @@
 //    cliente por correo (función aviso-cobro-cliente), WhatsApp o copiando el texto.
 // ============================================================
 import React, { useEffect, useState } from 'react'
-import { AlertTriangle, Mail, MessageCircle, Copy, Send, Save } from 'lucide-react'
+import { AlertTriangle, Mail, MessageCircle, Copy, Send, Save, ListChecks, ChevronDown, ChevronUp } from 'lucide-react'
 import { SEREIN } from './theme-serein.js'
 import { supabase } from './supabase.js'
-import { resumenAlarmas, pagosProveedorPorVencer, ocsSinFacturaProveedor, cobrosPorVencer, textoAvisoCobro, VENTANA_DIAS, etapaCobranza, nombreEtapaCobranza, clientesSinCorreo, correoDeCliente, DIAS_BOLETIN } from './alarmas.js'
+import { resumenAlarmas, pagosProveedorPorVencer, ocsSinFacturaProveedor, cobrosPorVencer, textoAvisoCobro, VENTANA_DIAS, etapaCobranza, nombreEtapaCobranza, clientesSinCorreo, correoDeCliente, DIAS_BOLETIN, pendientesLimpieza } from './alarmas.js'
 
 const C = { naranja: SEREIN.orange, carbon: SEREIN.text, verde: SEREIN.green, rojo: SEREIN.red, gris: SEREIN.textFaint, azul: SEREIN.ink }
 const clp = n => '$' + Math.round(n || 0).toLocaleString('es-CL')
@@ -39,6 +39,44 @@ export function PanelAlarmas({ ocs = [], facturas = {}, onIr = () => {} }) {
       <Item n={r.sinFactura.length} txt={`OC sin factura del proveedor`} destino="ORDENES_COMPRA" />
       <Item n={r.cobrosVencidos.length} txt={`factura${r.cobrosVencidos.length === 1 ? '' : 's'} de cliente vencida${r.cobrosVencidos.length === 1 ? '' : 's'} sin cobrar (${clp(r.cobrosVencidos.reduce((a, c) => a + c.saldo, 0))})`} destino={r.cobrosVencidos[0] ? r.cobrosVencidos[0].area : 'Santa Rosa'} />
       <Item n={r.cobrosPorVencer.length} txt={`cobro${r.cobrosPorVencer.length === 1 ? '' : 's'} por vencer en ${VENTANA_DIAS} días (${clp(r.cobrosPorVencer.reduce((a, c) => a + c.saldo, 0))})`} destino={r.cobrosPorVencer[0] ? r.cobrosPorVencer[0].area : 'Santa Rosa'} />
+    </div>
+  )
+}
+
+// ---------- Limpieza de datos (2026-12-21) ----------
+// Tarjeta con los datos a medias, agrupados por quién los resuelve. Cada persona ve solo
+// los grupos de los módulos a los que tiene acceso (puedeVer); con «ver» salta al módulo.
+export function PendientesLimpieza({ ots = [], ocs = [], facturas = {}, clientes = [], cotizaciones = [], puedeVer = () => true, onIr = () => {} }) {
+  const [abierto, setAbierto] = useState(false)
+  const [verGrupo, setVerGrupo] = useState('')
+  const grupos = pendientesLimpieza({ ots, ocs, facturas, clientes, cotizaciones }).filter(g => puedeVer(g.destino))
+  if (!grupos.length) return null
+  const total = grupos.reduce((a, g) => a + g.items.length, 0)
+  return (
+    <div style={{ background: '#fff', border: '1px solid #DFE4EA', borderLeft: '5px solid #B7791F', marginBottom: 16 }}>
+      <div onClick={() => setAbierto(!abierto)} style={{ padding: '10px 16px', display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap', cursor: 'pointer' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontFamily: SEREIN.fontDisplay, fontWeight: 600, textTransform: 'uppercase', fontSize: 13, color: '#8A5A0B' }}><ListChecks size={17} /> Datos por limpiar · {total}</div>
+        {grupos.map(g => <span key={g.clave} style={{ fontSize: 12.5, color: C.carbon }}><b style={{ color: '#B7791F' }}>{g.items.length}</b> {g.titulo.toLowerCase()} <span style={{ fontSize: 11, color: C.gris }}>→ {g.encargado}</span></span>)}
+        <span style={{ marginLeft: 'auto', fontSize: 12, color: C.gris, display: 'flex', alignItems: 'center', gap: 4 }}>{abierto ? <>ocultar <ChevronUp size={13} /></> : <>ver detalle <ChevronDown size={13} /></>}</span>
+      </div>
+      {abierto && (
+        <div style={{ padding: '0 16px 12px', display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 10 }}>
+          {grupos.map(g => (
+            <div key={g.clave} style={{ border: '1px solid #EADBC2', background: '#FFFBF3', padding: '10px 12px', fontSize: 12.5 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'baseline' }}>
+                <div style={{ fontWeight: 700 }}>{g.titulo} <span style={{ color: '#B7791F' }}>({g.items.length})</span></div>
+                <button type="button" onClick={() => onIr(g.destino)} style={btn({ padding: '3px 8px', fontSize: 11.5 })}>ir al módulo</button>
+              </div>
+              <div style={{ fontSize: 11.5, color: C.gris, margin: '3px 0 6px' }}><b style={{ color: C.carbon }}>Encargado:</b> {g.encargado} · {g.accion}</div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                {g.items.slice(0, verGrupo === g.clave ? 500 : 8).map(it => <span key={it.id} title={it.detalle} style={{ border: '1px solid #EADBC2', background: '#fff', padding: '2px 7px', fontSize: 11.5, whiteSpace: 'nowrap' }}><b>{it.etiqueta}</b>{it.detalle ? <span style={{ color: C.gris }}> · {it.detalle.length > 42 ? it.detalle.slice(0, 40) + '…' : it.detalle}</span> : null}</span>)}
+                {g.items.length > 8 && <button type="button" onClick={() => setVerGrupo(verGrupo === g.clave ? '' : g.clave)} style={{ background: 'none', border: 'none', color: C.azul, cursor: 'pointer', fontSize: 11.5, textDecoration: 'underline', padding: '2px 4px' }}>{verGrupo === g.clave ? 'ver menos' : `y ${g.items.length - 8} más`}</button>}
+              </div>
+            </div>
+          ))}
+          <div style={{ gridColumn: '1 / -1', fontSize: 11, color: C.gris }}>Estos pendientes también van en el correo de alarmas de cada mañana, con su encargado. Desaparecen solos cuando el dato queda cargado.</div>
+        </div>
+      )}
     </div>
   )
 }

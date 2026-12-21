@@ -144,3 +144,32 @@ export function resumenAlarmas({ ocs = [], facturas = {}, hoy = hoyISO() } = {})
     hay: sinFactura.length + pagos.length + cobros.length > 0,
   }
 }
+
+// ---------- Pendientes de limpieza de datos (2026-12-21, pedido de Fernanda) ----------
+// Datos a medias que ensucian los indicadores y las alarmas. Cada grupo dice quién lo
+// resuelve y dónde. Mismo cálculo en alertas-diarias para el correo de la mañana.
+export const DIAS_GRACIA_OT = 7
+const ventaNetaOT = ot => { const cot = Number(ot.montoCotizado) || 0; const vs = ot.ventas || []; if (!vs.length) return cot; const fact = vs.reduce((a, v) => a + (Number(v.neta) || 0), 0); return ot.estado === 'Cerrada' ? fact : Math.max(cot, fact) }
+const otConFactura = ot => (ot.ventas || []).some(v => String(v.folio || '').trim() && v.folio !== 's/f')
+const otVigente = ot => ot && !ot.eliminada && !ot.porRevisar
+const folioDe = s => String(s || '').replace(/\D/g, '')
+export function pendientesLimpieza({ ots = [], ocs = [], facturas = {}, clientes = [], cotizaciones = [], hoy = hoyISO() } = {}) {
+  const grupos = []
+  // 1. OT activas sin monto de venta (con más de una semana de ingresadas).
+  const sinMonto = (ots || []).filter(ot => otVigente(ot) && ot.estado !== 'Cerrada' && ventaNetaOT(ot) <= 0 && (!ot.fecha || (diasParaVencer(ot.fecha, hoy) !== null && -diasParaVencer(ot.fecha, hoy) >= DIAS_GRACIA_OT)))
+  if (sinMonto.length) grupos.push({ clave: 'ot_sin_monto', titulo: 'OT activas sin monto de venta', encargado: 'Comercial / jefe de OT', destino: 'GESTION_OT', accion: 'Cargar la venta neta en la ficha de la OT (pestaña Comercial) o cerrarla si no va.', items: sinMonto.map(ot => ({ id: ot.id, etiqueta: ot.numero, detalle: [ot.cliente, ot.area, ot.fecha ? 'ingresó ' + fechaCL(ot.fecha) : ''].filter(Boolean).join(' · ') })) })
+  // 2. OT cerradas con venta y sin ninguna factura.
+  const cerradasSinFactura = (ots || []).filter(ot => otVigente(ot) && ot.estado === 'Cerrada' && !otConFactura(ot) && ((Number(ot.montoCotizado) || 0) > 0 || (ot.ventas || []).length))
+  if (cerradasSinFactura.length) grupos.push({ clave: 'ot_cerrada_sin_factura', titulo: 'OT cerradas sin factura', encargado: 'Facturación', destino: 'GESTION_OT', accion: 'Facturar y anotar el folio en la OT (pestaña Comercial), o marcarla si no se factura.', items: cerradasSinFactura.map(ot => ({ id: ot.id, etiqueta: ot.numero, detalle: [ot.cliente, ot.area, clp(Number(ot.montoCotizado) || 0)].filter(Boolean).join(' · ') })) })
+  // 3. OC a proveedores sin número de factura (7+ días).
+  const sinFactura = ocsSinFacturaProveedor(ocs, { hoy })
+  if (sinFactura.length) grupos.push({ clave: 'oc_sin_factura', titulo: 'OC sin factura del proveedor', encargado: 'Compras / Pagos', destino: 'ORDENES_COMPRA', accion: 'Anotar el número de factura en Órdenes de Compra (columna Factura) o anular la OC si no se concretó.', items: sinFactura.map(s => ({ id: s.oc.id, etiqueta: 'OC ' + s.oc.numero, detalle: [s.oc.proveedor, clp(s.total), 'hace ' + s.diasDesdeEmision + ' días'].filter(Boolean).join(' · ') })) })
+  // 4. Clientes con facturas por cobrar y sin correo (la cobranza automática no les llega).
+  const sinCorreo = clientesSinCorreo(cobrosPorVencer(facturas, { hoy }), clientes)
+  if (sinCorreo.length) grupos.push({ clave: 'clientes_sin_correo', titulo: 'Clientes con facturas por cobrar sin correo', encargado: 'Finanzas / Comercial', destino: 'Santa Rosa', accion: 'Cargar el correo en Facturas › Cobranza › «Clientes sin correo» o en Clientes y Proveedores.', items: sinCorreo.map(k => ({ id: k.cliente, etiqueta: k.cliente, detalle: `${k.facturas} factura${k.facturas === 1 ? '' : 's'} · ${k.vencidas} vencida${k.vencidas === 1 ? '' : 's'} · ${clp(k.saldo)}` })) })
+  // 5. Cotizaciones aprobadas que no tienen OT.
+  const conOT = new Set((ots || []).filter(otVigente).flatMap(ot => [folioDe(ot.cotizacion), folioDe(ot.numero)]).filter(Boolean))
+  const aprobadasSinOT = (cotizaciones || []).filter(c => c && c.estado === 'Aprobada' && folioDe(c.folio) && !conOT.has(folioDe(c.folio)))
+  if (aprobadasSinOT.length) grupos.push({ clave: 'cot_aprobada_sin_ot', titulo: 'Cotizaciones aprobadas sin OT', encargado: 'Comercial', destino: 'COTIZADOR', accion: 'Generar la OT desde la cotización («Crear OT») o cambiar el estado si no se concretó.', items: aprobadasSinOT.map(c => ({ id: c.id, etiqueta: 'COT ' + c.folio, detalle: [c.cliente, c.fecha ? fechaCL(c.fecha) : ''].filter(Boolean).join(' · ') })) })
+  return grupos
+}
