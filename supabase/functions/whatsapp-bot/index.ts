@@ -222,7 +222,7 @@ async function guardarMensaje(conv: Conv, direccion: "entrante" | "saliente", te
   try {
     await ins("crm_interacciones", {
       cliente_id: conv.cliente_id, tipo: "whatsapp", direccion, texto, whatsapp_message_id: waId,
-      wsp_autor: autor, wsp_media_ruta: media ? media.ruta : null, wsp_media_tipo: media ? media.tipo : null,
+      wsp_autor: autor, wsp_telefono: conv.telefono, wsp_media_ruta: media ? media.ruta : null, wsp_media_tipo: media ? media.tipo : null,
       // guardamos el teléfono en proxima_accion? No: en texto basta; la conversación se busca por cliente_id o por el prefijo del id.
     }, "?on_conflict=whatsapp_message_id");
   } catch (e) {
@@ -236,7 +236,8 @@ async function guardarMensaje(conv: Conv, direccion: "entrante" | "saliente", te
 
 // Historial para Claude: los últimos mensajes de esta conversación (por cliente o por teléfono).
 async function historial(conv: Conv) {
-  const filtro = conv.cliente_id ? "cliente_id=eq." + conv.cliente_id : "wsp_autor=eq.tel:" + conv.telefono;
+  // Por teléfono y no por cliente: así entran también las respuestas del bot previas a crear el cliente.
+  const filtro = conv.cliente_id ? "or=(cliente_id.eq." + conv.cliente_id + ",wsp_telefono.eq." + conv.telefono + ")" : "wsp_telefono=eq." + conv.telefono;
   const filas = await sel("crm_interacciones", filtro + "&tipo=eq.whatsapp&order=fecha.desc&limit=" + MAX_HISTORIAL + "&select=direccion,texto,wsp_media_ruta,wsp_media_tipo,fecha");
   return (filas as Array<Record<string, string>>).reverse();
 }
@@ -279,7 +280,7 @@ async function registrarCotizacion(conv: Conv, d: Record<string, unknown>) {
     clienteId = c.id;
     await upd("wsp_conversaciones", "id=eq." + conv.id, { cliente_id: clienteId });
     // Los mensajes guardados antes de conocer al cliente quedan ligados ahora.
-    await upd("crm_interacciones", "wsp_autor=eq.tel:" + conv.telefono + "&cliente_id=is.null", { cliente_id: clienteId }).catch(() => null);
+    await upd("crm_interacciones", "wsp_telefono=eq." + conv.telefono + "&cliente_id=is.null", { cliente_id: clienteId }).catch(() => null);
     conv.cliente_id = clienteId;
     if (String(d.contacto || "").trim()) await ins("crm_contactos_persona", { cliente_id: clienteId, nombre: String(d.contacto), telefono: "+" + conv.telefono, correo: String(d.correo || "") || null, es_principal: true }).catch(() => null);
   }
@@ -401,11 +402,21 @@ async function procesarWebhook(body: Record<string, unknown>) {
   }
 }
 
+async function probarConexion() {
+    // Verifica que los secretos estén y que Meta acepte el token (sin mandar mensajes).
+    const faltan = ["WSP_TOKEN", "WSP_PHONE_ID", "WSP_VERIFY_TOKEN", "WSP_APP_SECRET", "ANTHROPIC_API_KEY"].filter(k => !env(k));
+    if (faltan.length) return json({ ok: false, error: "Faltan secretos: " + faltan.join(", ") });
+    const r = await fetch(GRAPH + "/" + env("WSP_PHONE_ID") + "?fields=display_phone_number,verified_name,quality_rating", { headers: { Authorization: "Bearer " + env("WSP_TOKEN") } });
+    const d = await r.json().catch(() => ({}));
+    return json({ ok: r.ok, numero: d.display_phone_number, nombre: d.verified_name, calidad: d.quality_rating, error: r.ok ? undefined : JSON.stringify(d).slice(0, 300) });
+}
+
 // ---------- Acciones del equipo desde el ERP ----------
 async function accionEquipo(req: Request, body: Record<string, unknown>) {
   const u = await usuarioDeSesion(req);
   if (!u) return json({ ok: false, error: "Sin sesión válida." }, 401);
   const telefono = String(body.telefono || "").replace(/\D/g, "");
+  if (body.accion === "probar") return probarConexion();
   if (!telefono) return json({ ok: false, error: "Falta el teléfono." }, 400);
   const conv = await conversacionDe(telefono, "");
   if (body.accion === "enviar") {
@@ -423,14 +434,6 @@ async function accionEquipo(req: Request, body: Record<string, unknown>) {
     if (!["bot", "derivada", "cerrada"].includes(estado)) return json({ ok: false, error: "Estado inválido." }, 400);
     await upd("wsp_conversaciones", "id=eq." + conv.id, { estado, updated_at: new Date().toISOString() });
     return json({ ok: true });
-  }
-  if (body.accion === "probar") {
-    // Verifica que los secretos estén y que Meta acepte el token (sin mandar mensajes).
-    const faltan = ["WSP_TOKEN", "WSP_PHONE_ID", "WSP_VERIFY_TOKEN", "WSP_APP_SECRET", "ANTHROPIC_API_KEY"].filter(k => !env(k));
-    if (faltan.length) return json({ ok: false, error: "Faltan secretos: " + faltan.join(", ") });
-    const r = await fetch(GRAPH + "/" + env("WSP_PHONE_ID") + "?fields=display_phone_number,verified_name,quality_rating", { headers: { Authorization: "Bearer " + env("WSP_TOKEN") } });
-    const d = await r.json().catch(() => ({}));
-    return json({ ok: r.ok, numero: d.display_phone_number, nombre: d.verified_name, calidad: d.quality_rating, error: r.ok ? undefined : JSON.stringify(d).slice(0, 300) });
   }
   return json({ ok: false, error: "Acción desconocida." }, 400);
 }
