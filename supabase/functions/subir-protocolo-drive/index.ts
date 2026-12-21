@@ -34,6 +34,21 @@ function base64UrlFromBytes(bytes: Uint8Array): string {
   for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
   return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
+// Decodifica base64 a bytes por trozos de 1 MB de texto (múltiplo de 4), para no
+// crear una cadena binaria del tamaño completo del archivo.
+function bytesDeBase64(b64: string): Uint8Array {
+  const limpio = b64.replace(/\s+/g, "");
+  const relleno = limpio.endsWith("==") ? 2 : limpio.endsWith("=") ? 1 : 0;
+  const total = Math.floor(limpio.length / 4) * 3 - relleno;
+  const out = new Uint8Array(total);
+  const PASO = 1 << 20;
+  let pos = 0;
+  for (let i = 0; i < limpio.length; i += PASO) {
+    const bin = atob(limpio.slice(i, i + PASO));
+    for (let j = 0; j < bin.length && pos < total; j++) out[pos++] = bin.charCodeAt(j);
+  }
+  return out;
+}
 function base64Url(obj: object): string {
   return base64UrlFromBytes(new TextEncoder().encode(JSON.stringify(obj)));
 }
@@ -227,7 +242,10 @@ ${cuerpo}
 <p style="font-size:12px;color:#9AA3AD;margin-top:18px">SEREIN Group · Servicios de Revestimientos Industriales · este correo lo genera el sistema de gestión al cerrar cada protocolo.</p></div>`;
 }
 
-async function enviarAvisoCliente(a: Aviso, pdfBase64: string, archivo: string, carpetaLink: string | null, cliente: string, nv: string): Promise<{ ok: boolean; error?: string }> {
+// Resend acepta hasta ~40 MB por correo; sobre este tamaño de base64 (≈18 MB de
+// PDF) el protocolo no se adjunta y el correo lleva el enlace directo al archivo.
+const MAX_ADJUNTO_B64 = 24 * 1024 * 1024;
+async function enviarAvisoCliente(a: Aviso, pdfBase64: string, archivo: string, carpetaLink: string | null, cliente: string, nv: string, archivoLink: string | null = null): Promise<{ ok: boolean; error?: string }> {
   const apiKey = (Deno.env.get("RESEND_API_KEY") || "").trim();
   // Los protocolos salen desde la casilla de Calidad si está definida (CALIDAD_EMAIL_FROM),
   // y si no, desde la general de avisos. Lo mismo para la copia interna y el reply-to.
@@ -237,9 +255,12 @@ async function enviarAvisoCliente(a: Aviso, pdfBase64: string, archivo: string, 
   const asunto = a.bienvenida
     ? `Bienvenida: acceso a sus protocolos de calidad · ${cliente} · SEREIN`
     : `Nuevo protocolo: ${a.protocolo || archivo}${nv ? " · NV " + nv : ""} · SEREIN`;
+  const adjuntar = pdfBase64.length <= MAX_ADJUNTO_B64;
+  let html = htmlAviso(a, carpetaLink, archivo, cliente, nv);
+  if (!adjuntar) html += `<p style="font-size:13px;line-height:1.6;color:#5A636E">El PDF de este protocolo pesa más de lo que admite el correo, por eso no va adjunto: ${archivoLink ? `<a href="${archivoLink}" style="color:#F77716;font-weight:700">ábralo directamente aquí</a>` : "lo encuentra en su carpeta compartida"}.</p>`;
   const res = await fetch("https://api.resend.com/emails", {
     method: "POST", headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" },
-    body: JSON.stringify({ from, to: a.correos, cc: copia.length ? copia : undefined, reply_to: copia[0] || undefined, subject: asunto, html: htmlAviso(a, carpetaLink, archivo, cliente, nv), attachments: [{ filename: archivo, content: pdfBase64 }] }),
+    body: JSON.stringify({ from, to: a.correos, cc: copia.length ? copia : undefined, reply_to: copia[0] || undefined, subject: asunto, html, attachments: adjuntar ? [{ filename: archivo, content: pdfBase64 }] : undefined }),
   });
   if (!res.ok) return { ok: false, error: "Resend " + res.status + ": " + (await res.text()).slice(0, 160) };
   return { ok: true };
@@ -270,9 +291,10 @@ Deno.serve(async (req) => {
       ? await buscarOCrearCarpeta(token, rootId, carpetaCliente, "NV " + nvLimpio)
       : carpetaCliente;
 
-    const pdfBytesBin = atob(pdfBase64);
-    const pdfBytes = new Uint8Array(pdfBytesBin.length);
-    for (let i = 0; i < pdfBytesBin.length; i++) pdfBytes[i] = pdfBytesBin.charCodeAt(i);
+    // Un PDF con muchas fotos puede pesar decenas de MB: decodificar con un solo
+    // atob() creaba una cadena binaria enorme además del arreglo final, y la
+    // función se caía por «Memory limit exceeded». Se decodifica por trozos.
+    const pdfBytes = bytesDeBase64(pdfBase64);
 
     const boundary = "serein-" + crypto.randomUUID();
     const metadata = { name: filename, parents: [folderId] };
@@ -280,12 +302,8 @@ Deno.serve(async (req) => {
     const parteArchivoInicio = `--${boundary}\r\nContent-Type: application/pdf\r\n\r\n`;
     const cierre = `\r\n--${boundary}--`;
 
-    const enc = new TextEncoder();
-    const cuerpo = new Uint8Array(enc.encode(parteMeta).length + enc.encode(parteArchivoInicio).length + pdfBytes.length + enc.encode(cierre).length);
-    let offset = 0;
-    for (const parte of [enc.encode(parteMeta), enc.encode(parteArchivoInicio), pdfBytes, enc.encode(cierre)]) {
-      cuerpo.set(parte, offset); offset += parte.length;
-    }
+    // Blob en vez de copiar todo a un Uint8Array nuevo: una copia menos del PDF en memoria.
+    const cuerpo = new Blob([parteMeta, parteArchivoInicio, pdfBytes, cierre]);
 
     const subida = await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,webViewLink&supportsAllDrives=true", {
       method: "POST",
@@ -303,7 +321,7 @@ Deno.serve(async (req) => {
         const carpetaLink = `https://drive.google.com/drive/folders/${folderId}`;
         const comp = await compartirCarpeta(token, folderId, correos).catch(e => ({ nuevos: [] as string[], errores: [String(e?.message || e)] }));
         const a: Aviso = { ...aviso, correos, bienvenida: !!aviso.bienvenida };
-        const env = await enviarAvisoCliente(a, pdfBase64, filename, carpetaLink, cliente || "Sin cliente", nvLimpio && nvLimpio !== "—" ? nvLimpio : "").catch(e => ({ ok: false, error: String(e?.message || e) }));
+        const env = await enviarAvisoCliente(a, pdfBase64, filename, carpetaLink, cliente || "Sin cliente", nvLimpio && nvLimpio !== "—" ? nvLimpio : "", resultado.webViewLink || null).catch(e => ({ ok: false, error: String(e?.message || e) }));
         avisoOut = { correos, bienvenida: a.bienvenida, carpetaLink, compartidos: comp.nuevos, enviado: env.ok, error: [env.ok ? "" : "Correo: " + env.error, ...comp.errores.map(x => "Compartir: " + x)].filter(Boolean).join(" · ") || null };
       } else avisoOut = { correos: [], enviado: false, error: "Ningún correo válido para avisar." };
     }
