@@ -63,6 +63,8 @@ export default function CotizadorParametros({ onVolver }) {
     } catch (err) { window.alert('No se pudo leer el archivo: ' + ((err && err.message) || err)) }
   }
 
+  // Litros por galon segun las constantes del cotizador (3,785 si no hay dato): al escribir $/litro se completa $/galon y al reves.
+  const lpg = () => Number(p.constantes && p.constantes.litrosPorGalon) || 3.785
   const norm = s => (s || '').toString().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
   const prodsFiltrados = () => (p.productos || []).map((pr, i) => ({ pr, i })).filter(({ pr }) => (!mcF || pr.mc === mcF) && (!q || norm(pr.n).includes(norm(q)) || norm(pr.mc).includes(norm(q))))
   const marcas = () => [...new Set((p.productos || []).map(x => x.mc).filter(Boolean))].sort()
@@ -113,8 +115,8 @@ export default function CotizadorParametros({ onVolver }) {
               <td style={tdc}>{ti(pr.n, v => upd(n => { n.productos[i].n = v }), { minWidth: 150 })}</td>
               <td style={tdc}>{ti(pr.mc, v => upd(n => { n.productos[i].mc = v }), { minWidth: 110 })}</td>
               <td style={tdc}>{ni(pr.s, v => upd(n => { n.productos[i].s = v }), { width: 80 })}</td>
-              <td style={tdc}>{ni(pr.l, v => upd(n => { n.productos[i].l = v }), { width: 100 })}</td>
-              <td style={tdc}>{ni(pr.g, v => upd(n => { n.productos[i].g = v }), { width: 100 })}</td>
+              <td style={tdc}>{ni(pr.l, v => upd(n => { n.productos[i].l = v; n.productos[i].g = v > 0 ? Math.round(v * lpg()) : n.productos[i].g }), { width: 100 })}</td>
+              <td style={tdc}>{ni(pr.g, v => upd(n => { n.productos[i].g = v; n.productos[i].l = v > 0 ? Math.round(v / lpg()) : n.productos[i].l }), { width: 100 })}</td>
               <td style={tdc}>{ni(pr.le, v => upd(n => { n.productos[i].le = v }), { width: 90 })}</td>
               <td style={tdc}>{ni(pr.pe, v => upd(n => { n.productos[i].pe = v }), { width: 110 })}</td>
               <td style={tdc}>{ni(pr.dmin, v => upd(n => { n.productos[i].dmin = v }), { width: 80 })}</td>
