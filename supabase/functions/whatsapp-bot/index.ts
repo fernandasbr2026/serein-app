@@ -77,6 +77,35 @@ async function enviarTexto(to: string, texto: string, botones: string[] = []) {
     : await wspPost({ messaging_product: "whatsapp", to, type: "text", text: { body: texto.slice(0, 4096), preview_url: false } });
   return (d && d.messages && d.messages[0] && d.messages[0].id) || null;
 }
+// Documento o imagen hacia el cliente (2026-12-21): primero se sube el archivo a Meta
+// (media upload), después se manda el mensaje que lo referencia. Devuelve el id del mensaje.
+async function enviarDocumento(to: string, bytes: Uint8Array, mime: string, filename: string, caption: string) {
+  const fd = new FormData();
+  fd.append("messaging_product", "whatsapp");
+  fd.append("type", mime);
+  fd.append("file", new Blob([bytes], { type: mime }), filename);
+  const up = await fetch(GRAPH + "/" + env("WSP_PHONE_ID") + "/media", { method: "POST", headers: { Authorization: "Bearer " + env("WSP_TOKEN") }, body: fd });
+  const u = await up.json().catch(() => ({}));
+  if (!up.ok || !u.id) throw new Error("WhatsApp media " + up.status + " " + JSON.stringify(u).slice(0, 300));
+  const esImagen = /^image\//.test(mime);
+  const d = esImagen
+    ? await wspPost({ messaging_product: "whatsapp", to, type: "image", image: { id: u.id, caption: caption.slice(0, 1024) || undefined } })
+    : await wspPost({ messaging_product: "whatsapp", to, type: "document", document: { id: u.id, filename: filename.slice(0, 240), caption: caption.slice(0, 1024) || undefined } });
+  return (d && d.messages && d.messages[0] && d.messages[0].id) || null;
+}
+function bytesDeBase64(b64: string): Uint8Array {
+  const limpio = b64.replace(/^data:[^;]+;base64,/, "").replace(/\s+/g, "");
+  const relleno = limpio.endsWith("==") ? 2 : limpio.endsWith("=") ? 1 : 0;
+  const total = Math.floor(limpio.length / 4) * 3 - relleno;
+  const out = new Uint8Array(total);
+  const PASO = 1 << 20;
+  let pos = 0;
+  for (let i = 0; i < limpio.length; i += PASO) {
+    const bin = atob(limpio.slice(i, i + PASO));
+    for (let j = 0; j < bin.length && pos < total; j++) out[pos++] = bin.charCodeAt(j);
+  }
+  return out;
+}
 async function marcarLeido(id: string) {
   try { await wspPost({ messaging_product: "whatsapp", status: "read", message_id: id }); } catch (_) { /* no importa */ }
 }
@@ -455,6 +484,32 @@ async function accionEquipo(req: Request, body: Record<string, unknown>) {
     await guardarMensaje(conv, "saliente", texto, waId, u.email);
     if (conv.estado === "bot") await upd("wsp_conversaciones", "id=eq." + conv.id, { estado: "derivada" });
     return json({ ok: true, id: waId });
+  }
+  if (body.accion === "enviar_documento") {
+    const b64 = String(body.base64 || "");
+    const filename = String(body.filename || "archivo.pdf").replace(/[\\/:*?"<>|]+/g, "-").slice(0, 120) || "archivo.pdf";
+    const mime = String(body.mime || "application/pdf");
+    const caption = String(body.caption || "").trim();
+    if (!b64) return json({ ok: false, error: "Falta el archivo." }, 400);
+    if (b64.length > 20 * 1024 * 1024) return json({ ok: false, error: "El archivo pesa más de 15 MB." }, 400);
+    const bytes = bytesDeBase64(b64);
+    const ruta = "salientes/" + telefono + "/" + Date.now() + "-" + filename;
+    try { await subirArchivo(ruta, bytes, mime); } catch (e) { console.error("storage saliente:", e); }
+    let waId: string | null = null;
+    try { waId = await enviarDocumento(telefono, bytes, mime, filename, caption); }
+    catch (e) { return json({ ok: false, error: "WhatsApp no aceptó el archivo (si pasaron más de 24 h desde el último mensaje del cliente, solo se puede con una plantilla aprobada). " + String(e).slice(0, 220) }, 502); }
+    await guardarMensaje(conv, "saliente", caption || ("Archivo: " + filename), waId, u.email, { ruta, tipo: mime });
+    if (conv.estado === "bot") await upd("wsp_conversaciones", "id=eq." + conv.id, { estado: "derivada" });
+    if (body.folio) await upd("wsp_conversaciones", "id=eq." + conv.id, { datos: { ...(conv.datos || {}), cotizacion_folio: String(body.folio), cotizacion_enviada_en: new Date().toISOString() }, updated_at: new Date().toISOString() }).catch(() => null);
+    return json({ ok: true, id: waId, ruta });
+  }
+  if (body.accion === "cotizacion") {
+    // El ERP creó una cotización a partir de este chat: queda el folio en la conversación.
+    const folio = String(body.folio || "").trim();
+    if (!folio) return json({ ok: false, error: "Falta el folio." }, 400);
+    await upd("wsp_conversaciones", "id=eq." + conv.id, { datos: { ...(conv.datos || {}), cotizacion_folio: folio, cotizacion_creada_en: new Date().toISOString() }, updated_at: new Date().toISOString() });
+    await ins("crm_interacciones", { cliente_id: conv.cliente_id, tipo: "nota", texto: "Cotización N° " + folio + " creada en el ERP a partir del chat de WhatsApp.", wsp_autor: u.email, wsp_telefono: conv.telefono }).catch(() => null);
+    return json({ ok: true });
   }
   if (body.accion === "estado") {
     const estado = String(body.estado || "");

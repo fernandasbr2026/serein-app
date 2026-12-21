@@ -6,7 +6,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from './supabase.js'
 import { SEREIN as S } from './theme-serein.js'
-import { Bot, UserRound, Send, RotateCw, Paperclip, CheckCircle2, MessageCircle } from 'lucide-react'
+import { Bot, UserRound, Send, RotateCw, Paperclip, CheckCircle2, MessageCircle, FileText } from 'lucide-react'
+import { fileToBase64 } from './protocolo-pdf.js'
 
 const C = { azul: S.ink, gris: '#5B6472', borde: '#DFE4EA', verde: '#1B9E5D', naranja: S.orange, rojo: S.red || '#C0392B' }
 const ESTADOS = { bot: ['Bot', '#E6F5EA', '#1B9E5D'], derivada: ['Con persona', '#FFF4D6', '#8A6A1E'], cerrada: ['Cerrada', '#EEF1F4', '#5B6472'] }
@@ -67,6 +68,22 @@ export default function WhatsAppChats() {
     setOcupado('probar'); setError(''); setPrueba(null)
     try { setPrueba(await llamar({ accion: 'probar', telefono: '56900000000' })) } catch (e) { setPrueba({ ok: false, error: e.message }) } finally { setOcupado('') }
   }
+  // Cotización desde el chat (2026-12-21): el Dashboard escucha este evento, abre Cotizaciones
+  // con el formulario prellenado (empresa, RUT, contacto, piezas, m², esquema) y guarda el
+  // teléfono en la cotización para mandar el PDF de vuelta por este mismo WhatsApp.
+  const crearCotizacion = () => {
+    if (!sel) return
+    window.dispatchEvent(new CustomEvent('serein:cotizar-wsp', { detail: { telefono: sel.telefono, nombre: nombreDe(sel), datos, clienteId: sel.cliente_id || null } }))
+  }
+  // Adjuntar un archivo (PDF, imagen) al chat: va por la función al WhatsApp del cliente.
+  const adjuntar = async e => {
+    const fl = e.target.files && e.target.files[0]; e.target.value = ''
+    if (!fl || !sel) return
+    if (fl.size > 15 * 1024 * 1024) { setError('El archivo pesa más de 15 MB: WhatsApp no lo acepta.'); return }
+    setOcupado('adjuntando'); setError('')
+    try { await llamar({ accion: 'enviar_documento', telefono: sel.telefono, base64: await fileToBase64(fl), filename: fl.name, mime: fl.type || 'application/octet-stream', caption: texto.trim() }); setTexto(''); await cargarConvs(); await cargarMsgs(sel) }
+    catch (x) { setError(x.message) } finally { setOcupado('') }
+  }
   const abrirAdjunto = async ruta => {
     const { data, error: e } = await supabase.storage.from('wsp').createSignedUrl(ruta, 300)
     if (e || !data) { setError('No pude abrir el adjunto.'); return }
@@ -116,7 +133,9 @@ export default function WhatsAppChats() {
               <div style={{ padding: '10px 12px', borderBottom: '1px solid ' + C.borde, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
                 <div style={{ fontWeight: 700, fontSize: 14 }}>{nombreDe(sel)} <span style={{ color: C.gris, fontWeight: 400, fontSize: 12 }}>{telBonito(sel.telefono)}</span></div>
                 <span style={{ background: (ESTADOS[sel.estado] || ESTADOS.bot)[1], color: (ESTADOS[sel.estado] || ESTADOS.bot)[2], fontSize: 11, fontWeight: 700, padding: '3px 8px' }}>{(ESTADOS[sel.estado] || ESTADOS.bot)[0]}</span>
+                {datos.cotizacion_folio && <span style={{ background: '#E6F5EA', color: C.verde, fontSize: 11, fontWeight: 700, padding: '3px 8px' }}>Cotización N° {String(datos.cotizacion_folio)}</span>}
                 <div style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
+                  <button disabled={!!ocupado} onClick={crearCotizacion} title="Abre Cotizaciones con los datos de este chat ya cargados; el PDF se puede mandar de vuelta por WhatsApp" style={{ background: C.azul, color: '#fff', border: 'none', padding: '5px 10px', cursor: 'pointer', fontSize: 12, display: 'flex', alignItems: 'center', gap: 5 }}><FileText size={12} /> {datos.cotizacion_folio ? 'Otra cotización' : 'Crear cotización'}</button>
                   {sel.estado !== 'bot' && <button disabled={!!ocupado} onClick={() => cambiarEstado('bot')} style={{ background: '#fff', border: '1px solid ' + C.borde, padding: '5px 10px', cursor: 'pointer', fontSize: 12, display: 'flex', gap: 5, alignItems: 'center' }}><Bot size={13} /> Devolver al bot</button>}
                   {sel.estado !== 'derivada' && <button disabled={!!ocupado} onClick={() => cambiarEstado('derivada')} style={{ background: '#fff', border: '1px solid ' + C.borde, padding: '5px 10px', cursor: 'pointer', fontSize: 12, display: 'flex', gap: 5, alignItems: 'center' }}><UserRound size={13} /> Lo atiendo yo</button>}
                   {sel.estado !== 'cerrada' && <button disabled={!!ocupado} onClick={() => cambiarEstado('cerrada')} style={{ background: '#fff', border: '1px solid ' + C.borde, padding: '5px 10px', cursor: 'pointer', fontSize: 12 }}>Cerrar</button>}
@@ -137,6 +156,9 @@ export default function WhatsAppChats() {
                 <div ref={fin} />
               </div>
               <div style={{ padding: 10, borderTop: '1px solid ' + C.borde, display: 'flex', gap: 8 }}>
+                <label title="Adjuntar PDF o imagen (se manda al WhatsApp del cliente; el texto escrito va como pie)" style={{ border: '1px solid ' + C.borde, padding: '8px 10px', cursor: ocupado ? 'default' : 'pointer', display: 'flex', alignItems: 'center', color: C.gris, opacity: ocupado ? 0.5 : 1 }}>
+                  <Paperclip size={14} /><input type="file" accept="application/pdf,image/*" style={{ display: 'none' }} disabled={!!ocupado} onChange={adjuntar} />
+                </label>
                 <input value={texto} onChange={e => setTexto(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); enviar() } }} placeholder={sel.estado === 'bot' ? 'Escribir aquí pausa el bot y deja el chat contigo…' : 'Responder al cliente…'} style={{ flex: 1, padding: '8px 10px', border: '1px solid ' + C.borde, fontSize: 13 }} />
                 <button onClick={enviar} disabled={!!ocupado || !texto.trim()} style={{ background: C.naranja, color: '#fff', border: 'none', padding: '8px 14px', cursor: 'pointer', fontWeight: 600, fontSize: 13, display: 'flex', alignItems: 'center', gap: 6 }}><Send size={13} /> {ocupado === 'enviando' ? 'Enviando…' : 'Enviar'}</button>
               </div>

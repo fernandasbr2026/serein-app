@@ -1,6 +1,6 @@
-import React, { useState } from 'react'
+import React, { useState, useEffect } from 'react'
 import { num } from './numeros.js'
-import { Plus, Trash2, FileText, Download, CheckCircle2, Search, X } from 'lucide-react'
+import { Plus, Trash2, FileText, Download, CheckCircle2, Search, X, Send } from 'lucide-react'
 import * as XLSX from 'xlsx'
 import Paginador, { paginar } from './Paginador.jsx'
 import { PROVEEDORES_FICHA } from './proveedores-data.js'
@@ -27,7 +27,7 @@ const inp = { padding: '9px 11px', border: '1px solid ' + SEREIN.line, borderRad
 import { COTIZADOR_SEED } from './cotizador-data.js'
 import { calcCapa, dftTotal, calcCubicacion, milsAMicras, buscarProducto, fmtDec, CRITERIOS_M2, criterioPorDefecto, m2DeFila, cifrasNoRespaldadas } from './ofertaCalc.js'
 import { supabase } from './supabase.js'
-import { fileToBase64 } from './protocolo-pdf.js'
+import { fileToBase64, generarPdfProtocoloBlob, blobToBase64 } from './protocolo-pdf.js'
 // Catálogo de productos/esquemas (el mismo que edita Cotizador → Parámetros).
 function leerCatalogo() { try { const o = JSON.parse(localStorage.getItem('cotizador_params_v1') || 'null'); if (o && o.productos) return o } catch (e) {} return COTIZADOR_SEED }
 const AREAS = ['Santa Rosa', 'Istria', 'Proyectos']
@@ -907,8 +907,54 @@ function FormCotizacion({ esEdicion = false, inicial, onGuardar, onCancelar, cli
 import CotizadorParametros from './CotizadorParametros.jsx'
 import CotizadorCalculo from './CotizadorCalculo.jsx'
 
-export default function CotizacionesModule({ cotizaciones = [], setCotizaciones = () => {}, ots = [], setOts = () => {}, clientes = [], onAddCliente = () => {}, pp = { ocs: [] }, setPp = () => {} }) {
+// Cotización prellenada con lo que juntó el bot de WhatsApp (CRM › WhatsApp › «Crear cotización»).
+const SERVICIO_WSP = { granallado: 'SERVICIO DE GRANALLADO', pintura: 'SERVICIO DE PINTURA INDUSTRIAL', granallado_y_pintura: 'SERVICIO GRANALLADO Y PINTURA EN PLANTA', intumescente: 'APLICACIÓN DE PINTURA INTUMESCENTE', montaje: 'MONTAJE INDUSTRIAL', ingenieria: 'SERVICIO DE INGENIERÍA', fotovoltaico: 'PROYECTO FOTOVOLTAICO', otro: 'SERVICIO' }
+function cotDesdeWhatsApp(w, folio) {
+  const d = (w && w.datos) || {}
+  const base = nuevaCot(folio)
+  const m2 = Number(d.m2_estimado) || 0
+  const detalle = [SERVICIO_WSP[d.servicio] || SERVICIO_WSP.otro, d.descripcion ? String(d.descripcion).toUpperCase() : ''].filter(Boolean).join(' · ')
+  const req = [d.grado_limpieza && d.grado_limpieza !== 'no indicado' ? 'Grado de limpieza: ' + d.grado_limpieza : '', d.pintura && !/^(sin pintura|no indicado)$/i.test(String(d.pintura)) ? 'Esquema solicitado por el cliente: ' + d.pintura : '', d.plazo ? 'Plazo: ' + d.plazo : '', d.lugar && d.lugar !== 'no indicado' ? 'Lugar: ' + d.lugar : '', d.notas ? 'Notas: ' + d.notas : ''].filter(Boolean).join('\n')
+  return {
+    ...base,
+    cliente: String(d.empresa || w.nombre || '').trim(), rut: String(d.rut || '').trim(), atencion: String(d.contacto || '').trim(),
+    correoCliente: String(d.correo || '').trim(), wspTelefono: String(w.telefono || '').replace(/\D/g, ''), origen: 'WhatsApp',
+    lugarEjecucion: d.lugar && d.lugar !== 'no indicado' ? String(d.lugar) : '', requerimiento: req,
+    items: [{ codigo: 'SPP', detalle, cant: m2 > 0 ? String(m2) : String(d.cantidad || ''), unidad: m2 > 0 ? 'M2' : 'UN', pUnitario: '', descuento: '', descDetallada: d.descripcion ? String(d.descripcion) : '', comentario: d.cantidad && m2 > 0 ? 'Cantidad: ' + d.cantidad : '' }],
+  }
+}
+// PDF real de la cotización (mismo HTML que «Descargar») para mandarlo por WhatsApp.
+async function pdfBlobDeCotizacion(cot) {
+  const html = htmlOferta(cot).replace('<body>', '<body><div class="page">').replace('</body>', '</div></body>')
+  return await generarPdfProtocoloBlob(html)
+}
+
+export default function CotizacionesModule({ cotizaciones = [], setCotizaciones = () => {}, ots = [], setOts = () => {}, clientes = [], onAddCliente = () => {}, pp = { ocs: [] }, setPp = () => {}, desdeWsp = null, onWspConsumido = () => {} }) {
   const [creando, setCreando] = useState(false)
+  const [prellenada, setPrellenada] = useState(null)
+  const [wspMsg, setWspMsg] = useState(null)
+  const [wspEnviando, setWspEnviando] = useState(null)
+  useEffect(() => {
+    if (!desdeWsp) return
+    setPrellenada(cotDesdeWhatsApp(desdeWsp, cotizaciones.reduce((m, c) => Math.max(m, parseInt(String(c.folio).replace(/\D/g, ''), 10) || 0), 792) + 1)); setEditId(null); setModo('rapida'); setCreando(true)
+    onWspConsumido()
+  }, [desdeWsp && desdeWsp.t])
+  const enviarPorWhatsApp = async c => {
+    if (!c.wspTelefono) return
+    if (!window.confirm(`Se mandará el PDF de la cotización N° ${c.folio} al WhatsApp +${c.wspTelefono} (${c.cliente || 'cliente'}). ¿Enviar?`)) return
+    setWspEnviando(c.id); setWspMsg(null)
+    try {
+      const blob = await pdfBlobDeCotizacion(c)
+      const base64 = await blobToBase64(blob)
+      const caption = `Estimados ${c.atencion || c.cliente || ''}: adjuntamos la cotización N° ${c.folio} de SEREIN Group. Quedamos atentos a sus comentarios.`
+      const { data, error } = await supabase.functions.invoke('whatsapp-bot', { body: { accion: 'enviar_documento', telefono: c.wspTelefono, base64, filename: `Cotizacion-${c.folio}-SEREIN.pdf`, mime: 'application/pdf', caption, folio: c.folio } })
+      if (error) throw new Error(error.message || 'No pude conectar con la función.')
+      if (!data || data.ok === false) throw new Error((data && data.error) || 'Error desconocido.')
+      updateCot(c.id, { wspEnviadaEn: new Date().toISOString() })
+      setWspMsg({ ok: true, txt: `Cotización N° ${c.folio} enviada por WhatsApp a +${c.wspTelefono}.` })
+    } catch (e) { setWspMsg({ ok: false, txt: 'No se pudo enviar por WhatsApp: ' + ((e && e.message) || String(e)) }) }
+    setWspEnviando(null)
+  }
   const [modo, setModo] = useState('rapida'); const [calcInicial, setCalcInicial] = useState(null)
   const [aproCot, setAproCot] = useState(null)
   const [aproFecha, setAproFecha] = useState('')
@@ -986,6 +1032,8 @@ export default function CotizacionesModule({ cotizaciones = [], setCotizaciones 
         try { localStorage.setItem('serein_cotizaciones', JSON.stringify(nuevo)) } catch (e) {}
         setCotizaciones(nuevo)
         avisarSiFallaSubida()
+        // Nació desde un chat de WhatsApp: deja el folio anotado en la conversación (CRM › WhatsApp).
+        if (!existe && cotFinal.wspTelefono) supabase.functions.invoke('whatsapp-bot', { body: { accion: 'cotizacion', telefono: cotFinal.wspTelefono, folio: cotFinal.folio } }).catch(() => null)
       } catch (e) {
         // Antes, cualquier excepción acá (ej. datos inesperados en la base
         // "fresca") detenía la función en silencio: el formulario se
@@ -1124,8 +1172,8 @@ export default function CotizacionesModule({ cotizaciones = [], setCotizaciones 
   const pg = paginar(mostradas, page)
 
   if (creando || editId) {
-    const inicial = editId ? cotizaciones.find(c => c.id === editId) : nuevaCot(maxFolio + 1)
-    return <FormCotizacion esEdicion={!!editId} inicial={inicial} onGuardar={guardar} onCancelar={() => { setCreando(false); setEditId(null) }} clientes={clientes} onAddCliente={onAddCliente} />
+    const inicial = editId ? cotizaciones.find(c => c.id === editId) : (prellenada || nuevaCot(maxFolio + 1))
+    return <FormCotizacion key={inicial && inicial.id} esEdicion={!!editId} inicial={inicial} onGuardar={cot => { setPrellenada(null); guardar(cot) }} onCancelar={() => { setCreando(false); setEditId(null); setPrellenada(null) }} clientes={clientes} onAddCliente={onAddCliente} />
   }
 
   if (modo === 'params') return <CotizadorParametros onVolver={() => setModo('rapida')} />
@@ -1152,6 +1200,7 @@ export default function CotizacionesModule({ cotizaciones = [], setCotizaciones 
           </div>
         </div>
       </div>)}
+      {wspMsg && <div style={{ fontSize: 12.5, fontWeight: 600, color: wspMsg.ok ? C.verde : C.rojo, marginBottom: 8 }}>{wspMsg.txt}</div>}
       <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', marginBottom: 14 }}>
         <button onClick={() => setCreando(true)} style={{ background: C.teal, color: '#fff', border: 'none', padding: '9px 16px', cursor: 'pointer', fontSize: 13, fontFamily: SEREIN.fontDisplay, fontWeight: 600, textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: 6 }}><Plus size={15} /> Nueva cotización</button>
         <div style={{ display: 'flex', alignItems: 'center', gap: 4, border: '1px solid #DFE4EA', padding: '2px 6px' }}>
@@ -1212,6 +1261,7 @@ export default function CotizacionesModule({ cotizaciones = [], setCotizaciones 
                   <td style={{ padding: '6px 10px' }}>
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                       <button onClick={() => descargarCotizacionPDF(c)} title="Descargar cotización PDF" style={{ background: C.carbon, color: '#fff', border: 'none', padding: '5px 10px', cursor: 'pointer', fontSize: 11.5, display: 'flex', alignItems: 'center', gap: 4 }}><Download size={12} /> Cotización</button>
+                      {c.wspTelefono && <button onClick={() => enviarPorWhatsApp(c)} disabled={wspEnviando === c.id} title={'Mandar el PDF al WhatsApp +' + c.wspTelefono + (c.wspEnviadaEn ? ' (ya enviada el ' + String(c.wspEnviadaEn).slice(0, 10) + ')' : '')} style={{ background: '#128C7E', color: '#fff', border: 'none', padding: '5px 10px', cursor: 'pointer', fontSize: 11.5, display: 'flex', alignItems: 'center', gap: 4 }}><Send size={12} /> {wspEnviando === c.id ? 'Enviando…' : c.wspEnviadaEn ? 'WhatsApp ✓' : 'WhatsApp'}</button>}
                       {c.estado === 'Aprobada' && <button onClick={() => descargarOTPDF(c)} title="Descargar OT sin valores" style={{ background: C.azul, color: '#fff', border: 'none', padding: '5px 10px', cursor: 'pointer', fontSize: 11.5, display: 'flex', alignItems: 'center', gap: 4 }}><Download size={12} /> OT (sin valores)</button>}
                         {c.estado === 'Aprobada' && (c.items || []).some(it => (it.comprasPintura || []).length) && <button onClick={() => descargarInformePintura(c)} title="Descargar informe de compra de pintura" style={{ background: C.ambar || '#F77716', color: '#fff', border: 'none', padding: '5px 10px', cursor: 'pointer', fontSize: 11.5, borderRadius: 4 }}>Pintura</button>}
                         {c.estado === 'Aprobada' && (c.items || []).some(it => (it.comprasPintura || []).length) && <button onClick={() => descargarSolicitudPintura(c)} title="Descargar solicitud de compra al proveedor (PDF)" style={{ background: '#0E7A8F', color: '#fff', border: 'none', padding: '5px 10px', cursor: 'pointer', fontSize: 11.5, borderRadius: 4 }}>Solicitud proveedor</button>}
