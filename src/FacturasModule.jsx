@@ -12,6 +12,7 @@ import { descargarInformeCobranza as descargarInformeCobranzaPDF } from './infor
 import { supabase } from './supabase.js'
 import { fileToBase64 } from './protocolo-pdf.js'
 import { CobrosPorVencer } from './AlarmasPanel.jsx'
+import { guardarCorreoCliente } from './correoCliente.js'
 import { diasParaVencer, textoDiasParaVencer } from './vencimientos.js'
 import { PLAZOS_SUGERIDOS, PLAZO_POR_DEFECTO, PLAZO_MAX, plazoValido, sumarDias, vencimientoPorPlazo, vencimientoAlCambiarEmision, conFechasCoherentes, plazoDe } from './vencimientos.js'
 export { FACTURAS_SEED } from './facturas-data.js'
@@ -238,7 +239,7 @@ function FlujoPorPercibir({ lista }) {
     </div>
   )
 }
-export default function FacturasModule({ area, facturas, setFacturas, params = { factoring: [] }, comisionPct = 0, setComisionPct = () => {}, ppmPct = 2, setPpmPct = () => {}, clientesSugeridos = [], proyectos = [], ots = [], clientes = [] }) {
+export default function FacturasModule({ area, facturas, setFacturas, params = { factoring: [] }, comisionPct = 0, setComisionPct = () => {}, ppmPct = 2, setPpmPct = () => {}, clientesSugeridos = [], proyectos = [], ots = [], clientes = [], contactos = null, setContactos = null }) {
   const lista = (facturas && facturas[area]) || []
   const esIstria = area === 'Istria'
   const dlId = 'dl-cli-' + norm(area).replace(/\s/g, '')
@@ -612,7 +613,7 @@ export default function FacturasModule({ area, facturas, setFacturas, params = {
   return (
     <div style={{ marginTop: 16 }}>
       <FlujoPorPercibir lista={lista} />
-      <CobrosPorVencer lista={lista} area={area} clientes={clientes} onAviso={(x, aviso) => guardarCambiosFactura(x.id, { avisosCobro: [...(x.avisosCobro || []), aviso].slice(-20) })} />
+      <CobrosPorVencer lista={lista} area={area} clientes={clientes} onAviso={(x, aviso) => guardarCambiosFactura(x.id, { avisosCobro: [...(x.avisosCobro || []), aviso].slice(-20) })} onGuardarCorreo={setContactos ? (nombre, correo) => guardarCorreoCliente(contactos, setContactos, nombre, correo) : null} />
       <div style={{ background: '#fff', border: '1px solid #DFE4EA', borderTop: `3px solid ${C.teal}` }}>
         <div style={{ padding: '12px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, borderBottom: '1px solid #DFE4EA' }}>
           <span style={{ fontFamily: SEREIN.fontDisplay, fontWeight: 600, fontSize: 14, textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: 6 }}><Receipt size={15} /> Facturas · {area}</span>

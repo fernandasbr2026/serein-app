@@ -47,8 +47,10 @@ Deno.serve(async (req) => {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(para)) return json({ ok: false, error: "El correo del cliente no es válido." });
     if (!asunto || !cuerpo) return json({ ok: false, error: "Falta el asunto o el texto del aviso." });
     const apiKey = (Deno.env.get("RESEND_API_KEY") || "").trim();
-    const from = (Deno.env.get("ALERTAS_EMAIL_FROM") || "").trim();
-    const copia = (Deno.env.get("ALERTAS_EMAIL_TO") || "").trim();
+    // Cobranza (2026-12-21): remitente y copia propios si existen los secretos COBRANZA_EMAIL_*; si no, los del ERP.
+    const from = (Deno.env.get("COBRANZA_EMAIL_FROM") || Deno.env.get("ALERTAS_EMAIL_FROM") || "").trim();
+    const copia = (Deno.env.get("COBRANZA_EMAIL_TO") || Deno.env.get("ALERTAS_EMAIL_TO") || "").trim();
+    const etapa = ["por_vencer", "vencida", "segundo", "boletin"].includes(String(body.etapa || "")) ? String(body.etapa) : "";
     if (!apiKey || !from) return json({ ok: false, error: "Faltan los secretos RESEND_API_KEY o ALERTAS_EMAIL_FROM en las funciones." });
     const html = `<div style="font-family:Inter,Arial,sans-serif;color:#191C20;max-width:680px;line-height:1.5"><div style="border-bottom:3px solid #F77716;padding-bottom:8px;margin-bottom:14px;font-weight:700;letter-spacing:.5px">SEREIN GROUP</div><div style="white-space:pre-wrap;font-size:14px">${esc(cuerpo)}</div><div style="margin-top:18px;font-size:11px;color:#8A939E">Aviso enviado desde la administración de SEREIN Group${body.factura ? " · Factura N° " + esc(body.factura) : ""}.</div></div>`;
     const payload: any = { from, to: [para], subject: asunto, html, text: cuerpo };
@@ -56,6 +58,15 @@ Deno.serve(async (req) => {
     const res = await fetch("https://api.resend.com/emails", { method: "POST", headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" }, body: JSON.stringify(payload) });
     if (!res.ok) return json({ ok: false, error: "Resend respondió " + res.status + ": " + (await res.text()).slice(0, 200) });
     const data = await res.json().catch(() => ({}));
+    // Deja constancia en cobranza_envios (la misma tabla que usa el envío automático de alertas-diarias).
+    if (etapa && body.factura) {
+      try {
+        const url = Deno.env.get("SUPABASE_URL") || "";
+        const srv = (Deno.env.get("SERVICE_ROLE_KEY") || Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "").trim();
+        await fetch(url + "/rest/v1/cobranza_envios", { method: "POST", headers: { apikey: srv, Authorization: "Bearer " + srv, "Content-Type": "application/json", Prefer: "return=minimal" },
+          body: JSON.stringify({ area: String(body.area || "").slice(0, 40) || "—", factura_id: body.facturaId ? String(body.facturaId) : null, numero: String(body.factura), cliente: String(body.cliente || "").slice(0, 200) || null, correo: para, etapa, dias: Number.isFinite(Number(body.dias)) ? Math.round(Number(body.dias)) : null, saldo: Number.isFinite(Number(body.saldo)) ? Number(body.saldo) : null, via: "erp", quien: acceso.email || acceso.uid, resend_id: data && data.id ? String(data.id) : null }) });
+      } catch (_e) { /* el registro no debe botar un correo ya enviado */ }
+    }
     return json({ ok: true, id: data && data.id, para, quien: acceso.email || acceso.uid });
   } catch (err) {
     console.error("aviso-cobro-cliente error:", err);
