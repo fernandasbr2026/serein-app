@@ -32,10 +32,15 @@ export function EstadoGuardado({ colapsado, enCabecera = false }) {
 
   const forzar = async () => {
     setForzando(true)
-    const r = await pushState()
+    let r = await pushState()
+    // Si justo había otro guardado en curso, o la pestaña todavía no terminaba de leer la nube (recién
+    // abierta), no es una falla: se espera un momento y se vuelve a intentar una vez antes de avisar.
+    if (!r.ok && (r.encolado || r.sinNube)) { await new Promise(res => setTimeout(res, 4000)); r = await pushState() }
     setForzando(false)
     if (r.ok && r.n === 0) window.alert('No hay cambios pendientes — todo lo que cargaste ya está guardado en la nube.')
     else if (r.ok) window.alert('Guardado confirmado: los cambios llegaron a la nube (Supabase).')
+    else if (r.encolado) window.alert('Se está guardando en este momento. Espera unos segundos: el indicador pasará a «Guardado en la nube» solo.')
+    else if (r.sinNube) window.alert('La pestaña todavía está leyendo los datos de la nube (recién abierta o con internet lento). Espera a que termine; tus cambios quedan guardados en este equipo y se suben solos.')
     else window.alert('No se pudo guardar' + (r.error ? ':\n\n' + r.error : '') + '\n\nRevisa tu conexión a internet e inténtalo de nuevo. Si el mensaje se repite, avisa al administrador con este texto.')
   }
 
