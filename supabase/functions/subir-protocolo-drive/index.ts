@@ -175,8 +175,8 @@ async function registrarUsoIA(funcion: string, modelo: string | null, uso: any, 
 // primera vez y pasa los correos; aquí no se guarda estado. Si el correo
 // o la compartición fallan, el PDF igual quedó en Drive: se devuelve
 // error_aviso y la app lo muestra sin deshacer nada.
-// Secretos usados: RESEND_API_KEY, ALERTAS_EMAIL_FROM (remitente) y
-// ALERTAS_EMAIL_TO (copia interna, opcional).
+// Secretos usados: RESEND_API_KEY, CALIDAD_EMAIL_FROM (remitente; si falta,
+// ALERTAS_EMAIL_FROM) y CALIDAD_EMAIL_TO (copia interna; si falta, ALERTAS_EMAIL_TO).
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c] as string));
 const correoValido = (c: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c);
 
@@ -229,8 +229,10 @@ ${cuerpo}
 
 async function enviarAvisoCliente(a: Aviso, pdfBase64: string, archivo: string, carpetaLink: string | null, cliente: string, nv: string): Promise<{ ok: boolean; error?: string }> {
   const apiKey = (Deno.env.get("RESEND_API_KEY") || "").trim();
-  const from = (Deno.env.get("ALERTAS_EMAIL_FROM") || "").trim();
-  const copia = (Deno.env.get("ALERTAS_EMAIL_TO") || "").split(",").map(x => x.trim()).filter(correoValido);
+  // Los protocolos salen desde la casilla de Calidad si está definida (CALIDAD_EMAIL_FROM),
+  // y si no, desde la general de avisos. Lo mismo para la copia interna y el reply-to.
+  const from = (Deno.env.get("CALIDAD_EMAIL_FROM") || Deno.env.get("ALERTAS_EMAIL_FROM") || "").trim();
+  const copia = (Deno.env.get("CALIDAD_EMAIL_TO") || Deno.env.get("ALERTAS_EMAIL_TO") || "").split(",").map(x => x.trim()).filter(correoValido);
   if (!apiKey || !from) return { ok: false, error: "Faltan los secretos RESEND_API_KEY o ALERTAS_EMAIL_FROM." };
   const asunto = a.bienvenida
     ? `Bienvenida: acceso a sus protocolos de calidad · ${cliente} · SEREIN`
