@@ -32,9 +32,9 @@ export default function WhatsAppChats() {
   const cargarMsgs = async c => {
     if (!c) return
     const q = supabase.from('crm_interacciones').select('id,direccion,texto,fecha,wsp_autor,wsp_media_ruta,wsp_media_tipo').eq('tipo', 'whatsapp').order('fecha', { ascending: true }).limit(300)
-    const { data, error: e } = c.cliente_id ? await q.eq('cliente_id', c.cliente_id) : await q.eq('wsp_autor', 'tel:' + c.telefono)
+    // Por teléfono: así se ven también las respuestas del bot anteriores a que exista el cliente.
+    const { data, error: e } = c.cliente_id ? await q.or('cliente_id.eq.' + c.cliente_id + ',wsp_telefono.eq.' + c.telefono) : await q.eq('wsp_telefono', c.telefono)
     if (e) { setError(e.message); return }
-    // Antes de conocer al cliente, los entrantes se marcan con tel:<número>; después quedan por cliente_id.
     setMsgs(data || [])
     setTimeout(() => { try { fin.current && fin.current.scrollIntoView({ block: 'end' }) } catch (x) {} }, 50)
   }
