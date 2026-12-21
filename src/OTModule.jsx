@@ -2858,7 +2858,7 @@ function TarjetaOT({ pp = null, setPp = null, comprasOp = [], ot, onUpdate, onUp
           </div>
           )}
           {tab === 'calidad' && (
-            <ProtocolosOT ot={ot} onUpdate={onUpdateProtocolos || onUpdate} onUpdateProtocolo={onUpdateProtocolo} otsAll={otsAll} instrumentos={instrumentos} />
+            <ProtocolosOT ot={ot} onUpdate={onUpdateProtocolos || onUpdate} onUpdateOt={onUpdate} onUpdateProtocolo={onUpdateProtocolo} otsAll={otsAll} instrumentos={instrumentos} />
           )}
           <div style={{ marginTop: 14, borderTop: '1px dashed #DFE4EA', paddingTop: 12 }}>
             <FotosOT ot={ot} onUpdate={onUpdate} />
@@ -3264,6 +3264,17 @@ var CERT_LABELS = [['espCertificado', 'Medidor de espesor'], ['rugCertificado', 
 const AvisosClienteCtx = createContext(null)
 export const correosAvisoDe = ot => [...new Set([ot?.correo, ot?.correoCalidad].map(c => String(c || '').trim().toLowerCase()).filter(c => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c)))]
 export const avisaCliente = ot => !!ot && ot.avisarCliente !== false && correosAvisoDe(ot).length > 0
+// La bienvenida (presentación del acceso a los protocolos) se manda UNA vez por
+// cliente: si cualquier OT del mismo cliente ya la envió, las demás solo avisan
+// cada protocolo nuevo. Devuelve la fecha de esa bienvenida o null.
+export const bienvenidaDelCliente = (ot, otsAll = []) => {
+  if (!ot) return null
+  if (ot.avisosCliente && ot.avisosCliente.bienvenidaEnviada) return ot.avisosCliente.bienvenidaEnviada
+  const cli = String(ot.cliente || '').trim().toLowerCase()
+  if (!cli) return null
+  const otra = (otsAll || []).find(o => o && o.id !== ot.id && String(o.cliente || '').trim().toLowerCase() === cli && o.avisosCliente && o.avisosCliente.bienvenidaEnviada)
+  return otra ? otra.avisosCliente.bienvenidaEnviada : null
+}
 
 function ProtoHead({ p, upd, onDel, titulo, equipos, col, onTgl }) {
   const avisos = useContext(AvisosClienteCtx)
@@ -3300,7 +3311,7 @@ function ProtoHead({ p, upd, onDel, titulo, equipos, col, onTgl }) {
       const filename = partesNombre.join(' - ') + '.pdf'
       // Aviso al cliente: correos de la OT (encargado + calidad), bienvenida la primera vez.
       const otAv = avisos && avisos.ot
-      const aviso = avisaCliente(otAv) ? { correos: correosAvisoDe(otAv), bienvenida: !(otAv.avisosCliente && otAv.avisosCliente.bienvenidaEnviada), ot: otAv.numero || '', protocolo: (p.codigo || '') + ' - ' + titulo, tipo: p.tipo, oc: p.oc && p.oc !== '—' ? p.oc : '', encargado: otAv.nombreEncargo || '' } : null
+      const aviso = avisaCliente(otAv) ? { correos: correosAvisoDe(otAv), bienvenida: !bienvenidaDelCliente(otAv, avisos.otsAll), ot: otAv.numero || '', protocolo: (p.codigo || '') + ' - ' + titulo, tipo: p.tipo, oc: p.oc && p.oc !== '—' ? p.oc : '', encargado: otAv.nombreEncargo || '' } : null
       const { data, error } = await conLimiteTiempo(supabase.functions.invoke('subir-protocolo-drive', { body: { pdfBase64, filename, cliente: p.cliente || 'Sin cliente', nv: p.nv || null, aviso } }), aviso ? 60000 : 30000, 'La subida a Drive no respondió a tiempo. Revisa tu conexión e intenta de nuevo.')
       if (error) throw error
       if (!data || !data.ok) throw new Error((data && data.error) || 'No se pudo subir a Drive.')
@@ -3596,7 +3607,10 @@ function ProtoEAForm({ p: pProp, upd: updRemoto, onDel, instrumentos, protocolos
     </>)}
   </div>)
 }
-function ProtocolosOT({ ot, onUpdate, onUpdateProtocolo, otsAll = [], instrumentos = null }) {
+function ProtocolosOT({ ot, onUpdate, onUpdateOt, onUpdateProtocolo, otsAll = [], instrumentos = null }) {
+  // onUpdate (actualizarProtocolos) solo guarda `protocolos`; los demás campos de la OT
+  // (correos de aviso, bienvenida, historial) van por onUpdateOt, el general.
+  const updOt = onUpdateOt || onUpdate
   const lista = ot.protocolos || []
   // Overlay local mientras se llena un protocolo campo por campo — mismo
   // patron que cambiarM2Propio() en MarcasEsperadasOT. onUpdate (=
@@ -3633,14 +3647,15 @@ function ProtocolosOT({ ot, onUpdate, onUpdateProtocolo, otsAll = [], instrument
   }
   const delP = id => { if (!window.confirm('Eliminar este protocolo?')) return; clearTimeout(timerRef.current); setListaLocal(null); onUpdate(ot.id, { protocolos: lista.filter(x => x.id !== id) }) }
   const protocolosHermanos = listaMostrada.filter(x => x.tipo === 'PGP' || x.tipo === 'PIG')
-  const ctxAvisos = useMemo(() => ({ ot, onUpdate }), [ot, onUpdate])
-  return (<AvisosClienteCtx.Provider value={ctxAvisos}><div style={{ marginTop: 14, borderTop: '1px dashed #DFE4EA', paddingTop: 12 }}><AvisosClienteBox ot={ot} onUpdate={onUpdate} /><RegistrosParaProtocolos ot={ot} protocolos={listaMostrada} onAplicar={np => { clearTimeout(timerRef.current); setListaLocal(prev => (prev || lista).map(x => x.id === np.id ? np : x)); if (onUpdateProtocolo) onUpdateProtocolo(ot.id, np); else onUpdate(ot.id, { protocolos: lista.map(x => x.id === np.id ? np : x) }) }} /><div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}><div style={{ fontFamily: SEREIN.fontDisplay, fontWeight: 600, fontSize: 13, textTransform: 'uppercase' }}>Protocolos de calidad ({listaMostrada.length})</div><div style={{ display: 'flex', gap: 8 }}><button onClick={() => gen('PIG')} style={{ background: '#F77716', color: '#fff', border: 'none', padding: '7px 12px', cursor: 'pointer', fontSize: 12.5 }}>+ Generar PIG</button><button onClick={() => gen('PGP')} style={{ background: '#101315', color: '#fff', border: 'none', padding: '7px 12px', cursor: 'pointer', fontSize: 12.5 }}>+ Generar PGP</button><button onClick={() => gen('EA')} style={{ background: '#0E7A8F', color: '#fff', border: 'none', padding: '7px 12px', cursor: 'pointer', fontSize: 12.5 }}>+ Generar Ensayo Adherencia</button></div></div>{listaMostrada.map(p => { const usadasEnOtros = listaMostrada.filter(x => x.id !== p.id).flatMap(x => x.marcas || []); const mEsp = ot.marcasEsperadas || []; return p.tipo === 'PIG' ? <ProtoPIGForm key={p.id} p={p} upd={updP} onDel={() => delP(p.id)} instrumentos={instrumentos} marcasEsperadas={mEsp} usadasEnOtros={usadasEnOtros} /> : p.tipo === 'EA' ? <ProtoEAForm key={p.id} p={p} upd={updP} onDel={() => delP(p.id)} instrumentos={instrumentos} protocolosHermanos={protocolosHermanos.filter(x => x.id !== p.id)} /> : <ProtoPGPForm key={p.id} p={p} upd={updP} onDel={() => delP(p.id)} instrumentos={instrumentos} marcasEsperadas={mEsp} usadasEnOtros={usadasEnOtros} /> })}</div></AvisosClienteCtx.Provider>) }
+  const ctxAvisos = useMemo(() => ({ ot, onUpdate: updOt, otsAll }), [ot, updOt, otsAll])
+  return (<AvisosClienteCtx.Provider value={ctxAvisos}><div style={{ marginTop: 14, borderTop: '1px dashed #DFE4EA', paddingTop: 12 }}><AvisosClienteBox ot={ot} onUpdate={updOt} otsAll={otsAll} /><RegistrosParaProtocolos ot={ot} protocolos={listaMostrada} onAplicar={np => { clearTimeout(timerRef.current); setListaLocal(prev => (prev || lista).map(x => x.id === np.id ? np : x)); if (onUpdateProtocolo) onUpdateProtocolo(ot.id, np); else onUpdate(ot.id, { protocolos: lista.map(x => x.id === np.id ? np : x) }) }} /><div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}><div style={{ fontFamily: SEREIN.fontDisplay, fontWeight: 600, fontSize: 13, textTransform: 'uppercase' }}>Protocolos de calidad ({listaMostrada.length})</div><div style={{ display: 'flex', gap: 8 }}><button onClick={() => gen('PIG')} style={{ background: '#F77716', color: '#fff', border: 'none', padding: '7px 12px', cursor: 'pointer', fontSize: 12.5 }}>+ Generar PIG</button><button onClick={() => gen('PGP')} style={{ background: '#101315', color: '#fff', border: 'none', padding: '7px 12px', cursor: 'pointer', fontSize: 12.5 }}>+ Generar PGP</button><button onClick={() => gen('EA')} style={{ background: '#0E7A8F', color: '#fff', border: 'none', padding: '7px 12px', cursor: 'pointer', fontSize: 12.5 }}>+ Generar Ensayo Adherencia</button></div></div>{listaMostrada.map(p => { const usadasEnOtros = listaMostrada.filter(x => x.id !== p.id).flatMap(x => x.marcas || []); const mEsp = ot.marcasEsperadas || []; return p.tipo === 'PIG' ? <ProtoPIGForm key={p.id} p={p} upd={updP} onDel={() => delP(p.id)} instrumentos={instrumentos} marcasEsperadas={mEsp} usadasEnOtros={usadasEnOtros} /> : p.tipo === 'EA' ? <ProtoEAForm key={p.id} p={p} upd={updP} onDel={() => delP(p.id)} instrumentos={instrumentos} protocolosHermanos={protocolosHermanos.filter(x => x.id !== p.id)} /> : <ProtoPGPForm key={p.id} p={p} upd={updP} onDel={() => delP(p.id)} instrumentos={instrumentos} marcasEsperadas={mEsp} usadasEnOtros={usadasEnOtros} /> })}</div></AvisosClienteCtx.Provider>) }
 
 // Recuadro «Avisos al cliente» sobre los protocolos: a quién se avisa, si
 // está encendido, si ya recibió la bienvenida, la carpeta compartida y los
 // últimos envíos. Los correos viven en la OT (correo del encargado y, aparte,
 // un correo fijo de calidad del cliente) para que sirvan en todos los protocolos.
-export function AvisosClienteBox({ ot, onUpdate }) {
+export function AvisosClienteBox({ ot, onUpdate, otsAll = [] }) {
+  const bienvenida = bienvenidaDelCliente(ot, otsAll)
   const [verTodo, setVerTodo] = useState(false)
   const correos = correosAvisoDe(ot)
   const on = ot.avisarCliente !== false
@@ -3658,7 +3673,7 @@ export function AvisosClienteBox({ ot, onUpdate }) {
       <div><div style={{ fontSize: 11, color: '#9AA3AD', marginBottom: 2 }}>Correo fijo de calidad del cliente (opcional)</div><input style={ip} placeholder="calidad@cliente.cl" value={ot.correoCalidad || ''} onChange={e => onUpdate(ot.id, { correoCalidad: e.target.value })} /></div>
     </div>
     <div style={{ fontSize: 11.5, color: '#5A636E', marginTop: 8, lineHeight: 1.6 }}>
-      {on && correos.length ? <>Al pulsar <b>Cerrar y subir a Drive</b> el PDF se sube, la carpeta de la NV se comparte como <b>lectura</b> con {correos.join(' y ')} y se les envía el protocolo adjunto{av.bienvenidaEnviada ? <> (bienvenida enviada el {fechaCorta(av.bienvenidaEnviada)}).</> : <> — la primera vez va con el <b>correo de bienvenida</b> que presenta la carpeta.</>}</> : correos.length ? 'Los avisos están apagados: el PDF solo se sube a Drive.' : 'Escribe el correo del cliente para que reciba sus protocolos automáticamente.'}
+      {on && correos.length ? <>Al pulsar <b>Cerrar y subir a Drive</b> el PDF se sube, la carpeta de la NV se comparte como <b>lectura</b> con {correos.join(' y ')} y se les envía el protocolo adjunto{bienvenida ? <> (este cliente ya recibió la bienvenida el {fechaCorta(bienvenida)}; ahora solo se avisa cada protocolo nuevo).</> : <> — como es la primera vez para este cliente, va con el <b>correo de bienvenida</b> que presenta el acceso a sus protocolos.</>}</> : correos.length ? 'Los avisos están apagados: el PDF solo se sube a Drive.' : 'Escribe el correo del cliente para que reciba sus protocolos automáticamente.'}
       {av.carpetaLink && <> · <a href={av.carpetaLink} target="_blank" rel="noreferrer" style={{ color: C.teal, fontWeight: 600 }}>Carpeta compartida</a></>}
       {' '}· Siempre con copia a backoffice.
     </div>
