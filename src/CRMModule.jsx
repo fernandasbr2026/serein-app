@@ -14,13 +14,14 @@ import {
 // ============================================================
 // CRM — leads + clientes en una sola tabla (etapa), bitácora de
 // seguimiento y pipeline de oportunidades (mismos estados que ya
-// usan las cotizaciones). Los leads de WhatsApp entran solos vía
-// un webhook (supabase/functions/whatsapp-webhook) una vez que se
-// conecte la cuenta de WhatsApp Business API — mientras tanto se
-// cargan a mano igual que cualquier otro lead.
+// usan las cotizaciones). Los leads de WhatsApp entran solos por el
+// bot de cotizaciones (supabase/functions/whatsapp-bot, pestaña
+// «WhatsApp» de este módulo) cuando el número está conectado a Meta;
+// mientras tanto se cargan a mano igual que cualquier otro lead.
 // ============================================================
 
 import { SEREIN } from './theme-serein.js'
+import WhatsAppChats from './WhatsAppChats.jsx'
 // Paleta reskineada a la identidad Serein 2026 — mismas claves, solo cambian los valores hex.
 const C = { azul: SEREIN.ink, teal: '#0E7A8F', ambar: SEREIN.orange, rojo: SEREIN.red, verde: SEREIN.green, carbon: SEREIN.text, gris: SEREIN.textFaint }
 const inp = { padding: '7px 9px', border: '1px solid #DFE4EA', fontSize: 13, boxSizing: 'border-box' }
@@ -404,9 +405,12 @@ export default function CRMModule() {
         <button onClick={() => setVista('campanas')} style={{ background: 'none', border: 'none', borderBottom: '2px solid ' + (vista === 'campanas' ? C.azul : 'transparent'), color: vista === 'campanas' ? C.azul : C.gris, fontWeight: 700, fontSize: 12.5, textTransform: 'uppercase', padding: '8px 14px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}><Megaphone size={14} /> Campañas</button>
         <button onClick={() => setVista('vendedores')} style={{ background: 'none', border: 'none', borderBottom: '2px solid ' + (vista === 'vendedores' ? C.azul : 'transparent'), color: vista === 'vendedores' ? C.azul : C.gris, fontWeight: 700, fontSize: 12.5, textTransform: 'uppercase', padding: '8px 14px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}><Trophy size={14} /> Vendedores</button>
         <button onClick={() => setVista('seguimientos')} style={{ background: 'none', border: 'none', borderBottom: '2px solid ' + (vista === 'seguimientos' ? C.azul : 'transparent'), color: vista === 'seguimientos' ? C.azul : C.gris, fontWeight: 700, fontSize: 12.5, textTransform: 'uppercase', padding: '8px 14px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}><BellRing size={14} /> Seguimientos{seguimientos.length > 0 ? ' (' + seguimientos.length + ')' : ''}</button>
+        <button onClick={() => setVista('whatsapp')} style={{ background: 'none', border: 'none', borderBottom: '2px solid ' + (vista === 'whatsapp' ? C.azul : 'transparent'), color: vista === 'whatsapp' ? C.azul : C.gris, fontWeight: 700, fontSize: 12.5, textTransform: 'uppercase', padding: '8px 14px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}><BellRing size={14} /> WhatsApp{seguimientos.length > 0 ? ' (' + seguimientos.length + ')' : ''}</button>
       </div>
 
-      {vista === 'vendedores' ? (
+      {vista === 'whatsapp' ? (
+        <WhatsAppChats />
+      ) : vista === 'vendedores' ? (
         vendedorStats.length === 0 ? (
           <div style={{ color: C.gris, padding: 20, textAlign: 'center', border: '1px dashed #DFE4EA' }}>Sin vendedores registrados.</div>
         ) : (

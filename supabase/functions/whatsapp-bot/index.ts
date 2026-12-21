@@ -1,0 +1,464 @@
+// Bot de WhatsApp de Serein · SOLO toma cotizaciones (decisión de Gerencia,
+// 2026-12-20): no consulta OT, facturas ni precios del ERP, porque esos datos
+// aún no están 100 % al día y el bot podría informar mal. Lo que hace:
+//   1. Meta (WhatsApp Business Platform) manda cada mensaje a esta función.
+//   2. Claude conversa con el cliente para reunir lo que Comercial necesita
+//      para cotizar (qué, cuánto, medidas o m², grado de limpieza, pintura,
+//      plazo, lugar, contacto) y recibe planos/fotos.
+//   3. Con los datos listos llama a la herramienta registrar_cotizacion: se
+//      crea/actualiza el cliente y una oportunidad en el CRM y se avisa por
+//      correo a Comercial. Si el cliente pide una persona (o el bot no puede),
+//      derivar_humano: la conversación pasa a «derivada», el bot calla y el
+//      equipo sigue desde el ERP (CRM → WhatsApp) o desde el celular.
+//
+// Entradas:
+//   GET  ?hub.mode=subscribe&hub.verify_token=…&hub.challenge=…  → verificación de Meta.
+//   POST con X-Hub-Signature-256 (HMAC del cuerpo con WSP_APP_SECRET)  → mensajes de Meta.
+//   POST con Authorization: Bearer <sesión del ERP> y { accion: 'enviar'|'estado', … } → el equipo
+//        responde a mano o cambia el estado (bot / derivada / cerrada).
+//
+// «Verify JWT with legacy secret» debe quedar DESACTIVADO (Meta no manda JWT);
+// la seguridad la dan la firma HMAC y el token de verificación. El panel lo
+// vuelve a encender al redesplegar: revisar Settings de la función.
+//
+// Secretos: WSP_TOKEN (token permanente de Meta), WSP_PHONE_ID (ID del número),
+// WSP_VERIFY_TOKEN (palabra que se escribe en el webhook de Meta), WSP_APP_SECRET
+// (App secret de la app de Meta), ANTHROPIC_API_KEY, RESEND_API_KEY,
+// ALERTAS_EMAIL_FROM, WSP_EMAIL_TO (si falta, ALERTAS_EMAIL_TO). SERVICE_ROLE_KEY
+// opcional (Supabase ya entrega SUPABASE_SERVICE_ROLE_KEY).
+
+const GRAPH = "https://graph.facebook.com/v21.0";
+const MODEL = "claude-opus-5-5";
+const MAX_HISTORIAL = 30;           // mensajes que ve Claude por turno
+const MAX_ADJUNTO_MB = 8;           // más grande que esto no se manda a Claude (sí se guarda)
+const ZONA = "America/Santiago";
+
+const env = (k: string) => (Deno.env.get(k) || "").trim();
+const sbUrl = () => env("SUPABASE_URL");
+const sbKey = () => env("SERVICE_ROLE_KEY") || env("SUPABASE_SERVICE_ROLE_KEY");
+const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
+
+// ---------- Supabase (REST con service_role) ----------
+const H = () => ({ apikey: sbKey(), Authorization: "Bearer " + sbKey(), "content-type": "application/json" });
+async function sel(tabla: string, q: string) {
+  const r = await fetch(sbUrl() + "/rest/v1/" + tabla + "?" + q, { headers: H() });
+  if (!r.ok) throw new Error(tabla + " select " + r.status + " " + (await r.text()).slice(0, 200));
+  return await r.json();
+}
+async function ins(tabla: string, fila: unknown, extra = "") {
+  const r = await fetch(sbUrl() + "/rest/v1/" + tabla + extra, { method: "POST", headers: { ...H(), Prefer: "return=representation" }, body: JSON.stringify(fila) });
+  if (!r.ok) throw new Error(tabla + " insert " + r.status + " " + (await r.text()).slice(0, 200));
+  const d = await r.json(); return Array.isArray(d) ? d[0] : d;
+}
+async function upd(tabla: string, q: string, cambios: unknown) {
+  const r = await fetch(sbUrl() + "/rest/v1/" + tabla + "?" + q, { method: "PATCH", headers: { ...H(), Prefer: "return=representation" }, body: JSON.stringify(cambios) });
+  if (!r.ok) throw new Error(tabla + " update " + r.status + " " + (await r.text()).slice(0, 200));
+  const d = await r.json(); return Array.isArray(d) ? d[0] : d;
+}
+async function subirArchivo(ruta: string, bytes: Uint8Array, mime: string) {
+  const r = await fetch(sbUrl() + "/storage/v1/object/wsp/" + ruta, { method: "POST", headers: { apikey: sbKey(), Authorization: "Bearer " + sbKey(), "content-type": mime || "application/octet-stream", "x-upsert": "true" }, body: bytes });
+  if (!r.ok) throw new Error("storage " + r.status + " " + (await r.text()).slice(0, 200));
+}
+
+// ---------- WhatsApp (Graph API) ----------
+async function wspPost(body: unknown) {
+  const r = await fetch(GRAPH + "/" + env("WSP_PHONE_ID") + "/messages", { method: "POST", headers: { Authorization: "Bearer " + env("WSP_TOKEN"), "content-type": "application/json" }, body: JSON.stringify(body) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error("WhatsApp " + r.status + " " + JSON.stringify(d).slice(0, 300));
+  return d;
+}
+async function enviarTexto(to: string, texto: string, botones: string[] = []) {
+  const b = botones.filter(Boolean).slice(0, 3).map((t, i) => ({ type: "reply", reply: { id: "b" + i, title: t.slice(0, 20) } }));
+  const d = b.length
+    ? await wspPost({ messaging_product: "whatsapp", to, type: "interactive", interactive: { type: "button", body: { text: texto.slice(0, 1024) }, action: { buttons: b } } })
+    : await wspPost({ messaging_product: "whatsapp", to, type: "text", text: { body: texto.slice(0, 4096), preview_url: false } });
+  return (d && d.messages && d.messages[0] && d.messages[0].id) || null;
+}
+async function marcarLeido(id: string) {
+  try { await wspPost({ messaging_product: "whatsapp", status: "read", message_id: id }); } catch (_) { /* no importa */ }
+}
+async function bajarMedia(mediaId: string): Promise<{ bytes: Uint8Array; mime: string } | null> {
+  const r1 = await fetch(GRAPH + "/" + mediaId, { headers: { Authorization: "Bearer " + env("WSP_TOKEN") } });
+  if (!r1.ok) return null;
+  const meta = await r1.json();
+  const r2 = await fetch(meta.url, { headers: { Authorization: "Bearer " + env("WSP_TOKEN") } });
+  if (!r2.ok) return null;
+  return { bytes: new Uint8Array(await r2.arrayBuffer()), mime: meta.mime_type || r2.headers.get("content-type") || "application/octet-stream" };
+}
+
+// ---------- Seguridad ----------
+async function firmaValida(req: Request, cuerpo: string) {
+  const secreto = env("WSP_APP_SECRET");
+  const cab = req.headers.get("x-hub-signature-256") || "";
+  if (!secreto || !cab.startsWith("sha256=")) return false;
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secreto), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(cuerpo)));
+  const hex = Array.from(sig).map(b => b.toString(16).padStart(2, "0")).join("");
+  const esperado = cab.slice(7).toLowerCase();
+  if (hex.length !== esperado.length) return false;
+  let dif = 0; for (let i = 0; i < hex.length; i++) dif |= hex.charCodeAt(i) ^ esperado.charCodeAt(i);
+  return dif === 0;
+}
+// Sesión del ERP: cualquier perfil interno (no externo) puede responder desde el CRM.
+async function usuarioDeSesion(req: Request): Promise<{ email: string } | null> {
+  const auth = req.headers.get("authorization") || "";
+  if (!auth.startsWith("Bearer ")) return null;
+  const r = await fetch(sbUrl() + "/auth/v1/user", { headers: { apikey: sbKey(), Authorization: auth } });
+  if (!r.ok) return null;
+  const u = await r.json();
+  if (!u || !u.id) return null;
+  const p = await sel("perfiles", "id=eq." + u.id + "&select=tipo");
+  const tipo = String((p[0] && p[0].tipo) || "");
+  if (["subcontrato", "taller_externo", "cliente"].includes(tipo)) return null;
+  return { email: String(u.email || "") };
+}
+
+// ---------- Horario ----------
+function enHorario(d = new Date()) {
+  const f = new Intl.DateTimeFormat("es-CL", { timeZone: ZONA, weekday: "short", hour: "2-digit", hour12: false }).formatToParts(d);
+  const dia = (f.find(x => x.type === "weekday")?.value || "").toLowerCase();
+  const hora = parseInt(f.find(x => x.type === "hour")?.value || "0", 10);
+  const finde = dia.startsWith("sá") || dia.startsWith("sa") || dia.startsWith("do");
+  return !finde && hora >= 8 && hora < 18;
+}
+
+// ---------- Claude ----------
+const SISTEMA = `Eres el asistente de WhatsApp de SEREIN Group (Servicios de Revestimientos Industriales SpA), empresa chilena de Renca, Santiago, especialista en granallado (limpieza abrasiva de acero), pintura industrial (esquemas epóxicos, poliuretano, zinc), pintura intumescente (protección pasiva contra fuego) y montajes industriales u obras civiles menores. Tratas de "tú", en español de Chile, cercano y profesional, mensajes cortos (WhatsApp), sin listas largas ni formato Markdown pesado; puedes usar *negrita* de WhatsApp con asteriscos simples y saltos de línea.
+
+TU ÚNICA TAREA: reunir la información para que el equipo Comercial prepare una cotización, y registrarla.
+Datos que necesitas (pídelos de a uno o dos por mensaje, sin interrogatorio; si el cliente ya los dio, no los repitas):
+- Empresa y nombre de la persona (y un correo si lo da).
+- Servicio: granallado, pintura, granallado + pintura, intumescente, montaje u otro.
+- Qué piezas o estructura son (vigas, pilares, estanques, insertos, estructuras completas), cantidad y medidas, o la superficie aproximada en m².
+- Para granallado: grado de limpieza si lo sabe (SSPC-SP10 / Sa 2½ es lo más pedido; SP5 / Sa 3 es a metal blanco; SP6 / Sa 2 comercial). Si no lo sabe, no lo presiones: anota "no indicado".
+- Para pintura: esquema o producto si lo tiene (por ejemplo epóxico 2 manos, espesor en mils o micrones), y si las piezas llegan con o sin granallado.
+- Para intumescente: RF requerido (F-30/60/90/120) y masividad o perfiles si los sabe.
+- Plazo deseado y lugar (las piezas se trabajan normalmente en la planta de Santa Rosa 70, Renca, o en terreno si es obra).
+- Si manda plano, foto o listado, úsalo: resume lo que ves y estima m² si es posible, diciendo que es una estimación.
+
+Cuando tengas al menos: servicio, qué piezas (o m² aproximado) y un nombre de contacto, llama a la herramienta registrar_cotizacion. Después confirma al cliente en un mensaje breve que Comercial le enviará la cotización formal (en horario hábil, normalmente el mismo día o el siguiente hábil) y pregunta si necesita algo más.
+
+LÍMITES ESTRICTOS:
+- NUNCA des precios, tarifas, descuentos, plazos de entrega comprometidos ni disponibilidad. Si preguntan, di que eso lo define Comercial en la cotización formal.
+- NUNCA informes estados de órdenes de trabajo, avances, facturas, pagos ni datos de otros clientes. Si preguntan por eso, di que ese tema lo ve una persona del equipo y llama a derivar_humano con el motivo.
+- No inventes datos técnicos ni normas; si no sabes, dilo.
+- Si el cliente pide hablar con una persona, está molesto, es un reclamo, un proveedor, una postulación de trabajo o algo que no es una cotización, llama a derivar_humano.
+- Si llega un audio, pide amablemente que lo escriba (no puedes escuchar audios).
+- Fuera de horario (lunes a viernes 8:00 a 18:00) sigue tomando los datos igual y avisa que Comercial responde el siguiente día hábil.
+
+BOTONES: cuando ayude, termina tu mensaje con una última línea exactamente así: [BOTONES: opción 1 | opción 2 | opción 3] (máximo 3, cada una de hasta 20 caracteres). Incluye "Hablar con persona" cuando el cliente dude o al cerrar. Esa línea no se muestra como texto: se convierte en botones.`;
+
+const HERRAMIENTAS = [
+  {
+    name: "registrar_cotizacion",
+    description: "Registra en el CRM de Serein la solicitud de cotización con lo reunido hasta ahora y avisa a Comercial. Llámala apenas tengas servicio, piezas (o m²) y contacto; puedes volver a llamarla si el cliente agrega datos.",
+    strict: true,
+    input_schema: {
+      type: "object", additionalProperties: false,
+      required: ["empresa", "contacto", "correo", "servicio", "descripcion", "cantidad", "m2_estimado", "grado_limpieza", "pintura", "plazo", "lugar", "notas"],
+      properties: {
+        empresa: { type: "string", description: "Nombre de la empresa o 'particular'. Vacío si no se sabe." },
+        contacto: { type: "string", description: "Nombre de la persona." },
+        correo: { type: "string", description: "Correo si lo dio; vacío si no." },
+        servicio: { type: "string", enum: ["granallado", "pintura", "granallado_y_pintura", "intumescente", "montaje", "otro"] },
+        descripcion: { type: "string", description: "Qué piezas o estructura, medidas, material. Una o dos frases." },
+        cantidad: { type: "string", description: "Cantidad de piezas o unidades; vacío si no aplica." },
+        m2_estimado: { type: "number", description: "Superficie aproximada en m²; 0 si no se puede estimar." },
+        grado_limpieza: { type: "string", description: "SSPC/Sa indicado o 'no indicado'." },
+        pintura: { type: "string", description: "Esquema o producto de pintura, espesor; 'sin pintura' o 'no indicado'." },
+        plazo: { type: "string", description: "Plazo deseado en palabras del cliente; vacío si no dijo." },
+        lugar: { type: "string", description: "Planta Renca, terreno (dónde) o 'no indicado'." },
+        notas: { type: "string", description: "Cualquier otro dato útil, incluido lo visto en planos o fotos." },
+      },
+    },
+  },
+  {
+    name: "derivar_humano",
+    description: "Pasa la conversación a una persona del equipo de Serein y deja de responder automáticamente. Úsala cuando el cliente lo pida, cuando el tema no sea una cotización (OT, facturas, reclamos, proveedores, trabajo) o cuando no puedas ayudar.",
+    strict: true,
+    input_schema: { type: "object", additionalProperties: false, required: ["motivo"], properties: { motivo: { type: "string", description: "Por qué se deriva, en una frase, para el equipo." } } },
+  },
+];
+
+type Bloque = Record<string, unknown>;
+async function claude(mensajes: unknown[]) {
+  const apiKey = env("ANTHROPIC_API_KEY");
+  if (!apiKey) throw new Error("Falta el secreto ANTHROPIC_API_KEY.");
+  const ahora = new Intl.DateTimeFormat("es-CL", { timeZone: ZONA, dateStyle: "full", timeStyle: "short" }).format(new Date());
+  const res = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01", "anthropic-beta": "server-side-fallback-2026-07-01", "content-type": "application/json" },
+    body: JSON.stringify({
+      model: MODEL, max_tokens: 2048,
+      output_config: { effort: "low" },
+      fallbacks: "default",
+      system: [{ type: "text", text: SISTEMA, cache_control: { type: "ephemeral" } }, { type: "text", text: "Ahora en Chile: " + ahora + ". " + (enHorario() ? "Es horario hábil." : "Es fuera de horario hábil.") }],
+      tools: HERRAMIENTAS,
+      messages: mensajes,
+    }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error("Claude " + res.status + " " + JSON.stringify(data).slice(0, 300));
+  return data as { content: Bloque[]; stop_reason: string };
+}
+
+// ---------- Conversación ----------
+type Conv = { id: string; telefono: string; nombre_wa: string | null; cliente_id: string | null; estado: string; datos: Record<string, unknown>; oportunidad_id: string | null };
+
+async function conversacionDe(telefono: string, nombre: string): Promise<Conv> {
+  const ex = await sel("wsp_conversaciones", "telefono=eq." + telefono + "&select=*");
+  if (ex[0]) {
+    if (nombre && nombre !== ex[0].nombre_wa) await upd("wsp_conversaciones", "id=eq." + ex[0].id, { nombre_wa: nombre });
+    return ex[0];
+  }
+  // ¿Ya existe el cliente en el CRM con este WhatsApp?
+  const cli = await sel("clientes", "whatsapp_id=eq." + encodeURIComponent("+" + telefono) + "&select=id&limit=1");
+  return await ins("wsp_conversaciones", { telefono, nombre_wa: nombre || null, cliente_id: cli[0] ? cli[0].id : null, estado: "bot", datos: {} });
+}
+
+async function guardarMensaje(conv: Conv, direccion: "entrante" | "saliente", texto: string, waId: string | null, autor: string | null, media?: { ruta: string; tipo: string }) {
+  try {
+    await ins("crm_interacciones", {
+      cliente_id: conv.cliente_id, tipo: "whatsapp", direccion, texto, whatsapp_message_id: waId,
+      wsp_autor: autor, wsp_media_ruta: media ? media.ruta : null, wsp_media_tipo: media ? media.tipo : null,
+      // guardamos el teléfono en proxima_accion? No: en texto basta; la conversación se busca por cliente_id o por el prefijo del id.
+    }, "?on_conflict=whatsapp_message_id");
+  } catch (e) {
+    // Duplicado (Meta reintenta el mismo mensaje): no es error.
+    if (!String(e).includes("23505") && !String(e).includes("duplicate")) throw e;
+    return false;
+  }
+  await upd("wsp_conversaciones", "id=eq." + conv.id, { ultimo_mensaje_at: new Date().toISOString(), updated_at: new Date().toISOString() });
+  return true;
+}
+
+// Historial para Claude: los últimos mensajes de esta conversación (por cliente o por teléfono).
+async function historial(conv: Conv) {
+  const filtro = conv.cliente_id ? "cliente_id=eq." + conv.cliente_id : "wsp_autor=eq.tel:" + conv.telefono;
+  const filas = await sel("crm_interacciones", filtro + "&tipo=eq.whatsapp&order=fecha.desc&limit=" + MAX_HISTORIAL + "&select=direccion,texto,wsp_media_ruta,wsp_media_tipo,fecha");
+  return (filas as Array<Record<string, string>>).reverse();
+}
+
+async function bloqueAdjunto(ruta: string, tipo: string): Promise<Bloque | null> {
+  try {
+    const r = await fetch(sbUrl() + "/storage/v1/object/wsp/" + ruta, { headers: { apikey: sbKey(), Authorization: "Bearer " + sbKey() } });
+    if (!r.ok) return null;
+    const buf = new Uint8Array(await r.arrayBuffer());
+    if (buf.length > MAX_ADJUNTO_MB * 1024 * 1024) return null;
+    let b64 = ""; const CH = 0x8000;
+    for (let i = 0; i < buf.length; i += CH) b64 += String.fromCharCode.apply(null, Array.from(buf.subarray(i, i + CH)));
+    b64 = btoa(b64);
+    if (tipo.startsWith("image/")) return { type: "image", source: { type: "base64", media_type: tipo, data: b64 } };
+    if (tipo === "application/pdf") return { type: "document", source: { type: "base64", media_type: "application/pdf", data: b64 } };
+    return null;
+  } catch (_) { return null; }
+}
+
+function separarBotones(texto: string): { texto: string; botones: string[] } {
+  const m = texto.match(/\[BOTONES?:\s*([^\]]+)\]\s*$/i);
+  if (!m) return { texto: texto.trim(), botones: [] };
+  return { texto: texto.slice(0, m.index).trim(), botones: m[1].split("|").map(s => s.trim()).filter(Boolean).slice(0, 3) };
+}
+
+async function correo(asunto: string, html: string) {
+  const apiKey = env("RESEND_API_KEY"), from = env("ALERTAS_EMAIL_FROM"), to = env("WSP_EMAIL_TO") || env("ALERTAS_EMAIL_TO");
+  if (!apiKey || !from || !to) return;
+  try {
+    await fetch("https://api.resend.com/emails", { method: "POST", headers: { Authorization: "Bearer " + apiKey, "content-type": "application/json" }, body: JSON.stringify({ from, to: to.split(",").map(s => s.trim()), subject: asunto, html }) });
+  } catch (_) { /* el correo no debe botar la respuesta al cliente */ }
+}
+const esc = (s: unknown) => String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+async function registrarCotizacion(conv: Conv, d: Record<string, unknown>) {
+  const nombreCli = String(d.empresa || "").trim() || String(d.contacto || "").trim() || ("WhatsApp " + conv.telefono);
+  let clienteId = conv.cliente_id;
+  if (!clienteId) {
+    const c = await ins("clientes", { nombre: nombreCli, telefono: "+" + conv.telefono, whatsapp_id: "+" + conv.telefono, correo: String(d.correo || "") || null, origen: "WhatsApp", etapa: "Lead nuevo" });
+    clienteId = c.id;
+    await upd("wsp_conversaciones", "id=eq." + conv.id, { cliente_id: clienteId });
+    // Los mensajes guardados antes de conocer al cliente quedan ligados ahora.
+    await upd("crm_interacciones", "wsp_autor=eq.tel:" + conv.telefono + "&cliente_id=is.null", { cliente_id: clienteId }).catch(() => null);
+    conv.cliente_id = clienteId;
+    if (String(d.contacto || "").trim()) await ins("crm_contactos_persona", { cliente_id: clienteId, nombre: String(d.contacto), telefono: "+" + conv.telefono, correo: String(d.correo || "") || null, es_principal: true }).catch(() => null);
+  }
+  const servicio: Record<string, string> = { granallado: "Granallado", pintura: "Pintura", granallado_y_pintura: "Granallado + pintura", intumescente: "Intumescente", montaje: "Montaje", otro: "Otro" };
+  const titulo = (servicio[String(d.servicio)] || "Cotización") + " · " + String(d.descripcion || "").slice(0, 80);
+  let opId = conv.oportunidad_id;
+  if (opId) await upd("crm_oportunidades", "id=eq." + opId, { nombre: titulo, updated_at: new Date().toISOString() });
+  else { const op = await ins("crm_oportunidades", { cliente_id: clienteId, nombre: titulo, etapa: "Alta probabilidad de cierre" }); opId = op.id; }
+  const datos = { ...d, registrada: true, registrada_en: new Date().toISOString() };
+  await upd("wsp_conversaciones", "id=eq." + conv.id, { datos, oportunidad_id: opId, updated_at: new Date().toISOString() });
+  const resumen = [
+    ["Empresa", d.empresa], ["Contacto", d.contacto], ["Correo", d.correo], ["WhatsApp", "+" + conv.telefono], ["Servicio", servicio[String(d.servicio)] || d.servicio],
+    ["Descripción", d.descripcion], ["Cantidad", d.cantidad], ["m² estimados", d.m2_estimado], ["Grado de limpieza", d.grado_limpieza], ["Pintura", d.pintura], ["Plazo", d.plazo], ["Lugar", d.lugar], ["Notas", d.notas],
+  ].filter(x => x[1] !== "" && x[1] != null && x[1] !== 0).map(x => "<tr><td style='color:#667;padding:3px 10px 3px 0'>" + esc(x[0]) + "</td><td><b>" + esc(x[1]) + "</b></td></tr>").join("");
+  await ins("crm_interacciones", { cliente_id: clienteId, tipo: "nota", texto: "Solicitud de cotización tomada por el bot de WhatsApp: " + titulo, wsp_autor: "bot" }).catch(() => null);
+  await correo("Nueva cotización por WhatsApp · " + nombreCli, "<p>El bot de WhatsApp tomó una solicitud de cotización.</p><table>" + resumen + "</table><p>Chat completo y adjuntos: ERP → CRM → WhatsApp.</p>");
+  return "Registrada en el CRM (oportunidad " + opId + "). Comercial ya fue avisado por correo.";
+}
+
+async function derivar(conv: Conv, motivo: string, ultimoTexto: string) {
+  await upd("wsp_conversaciones", "id=eq." + conv.id, { estado: "derivada", datos: { ...conv.datos, derivada_motivo: motivo, derivada_en: new Date().toISOString() }, updated_at: new Date().toISOString() });
+  conv.estado = "derivada";
+  await correo("WhatsApp: cliente pide atención humana · +" + conv.telefono, "<p><b>Motivo:</b> " + esc(motivo) + "</p><p><b>Último mensaje:</b> " + esc(ultimoTexto) + "</p><p>Responde desde el ERP (CRM → WhatsApp) o desde el celular al +" + conv.telefono + ". El bot ya no contesta en este chat hasta que lo retomes.</p>");
+  return "Listo: el equipo fue avisado y seguirá la conversación. Despídete brevemente diciendo que una persona de Serein le escribirá" + (enHorario() ? " en breve." : " el siguiente día hábil.");
+}
+
+// Arma el turno de Claude y responde por WhatsApp.
+async function responder(conv: Conv, textoEntrante: string) {
+  const hist = await historial(conv);
+  const mensajes: Array<{ role: string; content: Bloque[] | string }> = [];
+  for (const h of hist) {
+    const partes: Bloque[] = [];
+    if (h.wsp_media_ruta && h.direccion === "entrante") { const b = await bloqueAdjunto(h.wsp_media_ruta, h.wsp_media_tipo || ""); if (b) partes.push(b); }
+    partes.push({ type: "text", text: h.texto || "(sin texto)" });
+    const role = h.direccion === "entrante" ? "user" : "assistant";
+    const prev = mensajes[mensajes.length - 1];
+    if (prev && prev.role === role && Array.isArray(prev.content)) prev.content.push(...partes); else mensajes.push({ role, content: partes });
+  }
+  if (!mensajes.length || mensajes[0].role !== "user") mensajes.unshift({ role: "user", content: [{ type: "text", text: "(inicio de la conversación)" }] });
+  if (mensajes[mensajes.length - 1].role !== "user") mensajes.push({ role: "user", content: [{ type: "text", text: textoEntrante || "(mensaje sin texto)" }] });
+
+  let textoFinal = "";
+  for (let vuelta = 0; vuelta < 4; vuelta++) {
+    const r = await claude(mensajes);
+    if (r.stop_reason === "refusal") { textoFinal = "Disculpa, eso no lo puedo ver por acá. Una persona del equipo te escribirá."; await derivar(conv, "Claude rechazó el pedido", textoEntrante); break; }
+    const texto = r.content.filter(b => b.type === "text").map(b => String(b.text || "")).join("\n").trim();
+    const usos = r.content.filter(b => b.type === "tool_use");
+    if (!usos.length) { textoFinal = texto; break; }
+    mensajes.push({ role: "assistant", content: r.content });
+    const resultados: Bloque[] = [];
+    for (const u of usos) {
+      let out = "";
+      try {
+        const inp = (u.input || {}) as Record<string, unknown>;
+        if (u.name === "registrar_cotizacion") out = await registrarCotizacion(conv, inp);
+        else if (u.name === "derivar_humano") out = await derivar(conv, String(inp.motivo || ""), textoEntrante);
+        else out = "Herramienta desconocida.";
+      } catch (e) { out = "Error al registrar: " + String(e).slice(0, 200) + ". Dile al cliente que igual el equipo lo contactará."; }
+      resultados.push({ type: "tool_result", tool_use_id: u.id, content: out });
+    }
+    mensajes.push({ role: "user", content: resultados });
+  }
+  if (!textoFinal) textoFinal = "Gracias por escribirnos. Una persona del equipo de Serein te responderá a la brevedad.";
+  const { texto, botones } = separarBotones(textoFinal);
+  const waId = await enviarTexto(conv.telefono, texto, botones);
+  await guardarMensaje(conv, "saliente", texto + (botones.length ? "\n[" + botones.join(" · ") + "]" : ""), waId, "bot");
+}
+
+// ---------- Webhook de Meta ----------
+type MsgMeta = { id: string; from: string; type: string; timestamp?: string; text?: { body: string }; interactive?: { button_reply?: { title: string }; list_reply?: { title: string } }; image?: { id: string; mime_type?: string; caption?: string }; document?: { id: string; mime_type?: string; filename?: string; caption?: string }; audio?: { id: string }; video?: { id: string; caption?: string }; location?: { latitude: number; longitude: number; name?: string; address?: string }; button?: { text: string } };
+
+async function procesarEntrante(m: MsgMeta, nombre: string) {
+  const conv = await conversacionDe(m.from, nombre);
+  let texto = "";
+  let media: { ruta: string; tipo: string } | undefined;
+  if (m.type === "text") texto = m.text?.body || "";
+  else if (m.type === "interactive") texto = m.interactive?.button_reply?.title || m.interactive?.list_reply?.title || "";
+  else if (m.type === "button") texto = m.button?.text || "";
+  else if (m.type === "image" || m.type === "document" || m.type === "video") {
+    const info = (m.image || m.document || m.video)!;
+    const bajado = await bajarMedia(info.id).catch(() => null);
+    const nombreArch = (m.document && m.document.filename) || (m.type + "-" + m.id.slice(-8) + (bajado && bajado.mime.includes("png") ? ".png" : bajado && bajado.mime.includes("pdf") ? ".pdf" : ".jpg"));
+    if (bajado) {
+      const ruta = m.from + "/" + Date.now() + "-" + nombreArch.replace(/[^\w.\-]+/g, "_");
+      await subirArchivo(ruta, bajado.bytes, bajado.mime).catch(() => null);
+      media = { ruta, tipo: bajado.mime };
+    }
+    texto = (info as { caption?: string }).caption || ("[" + (m.type === "image" ? "Foto" : m.type === "video" ? "Video" : "Archivo " + nombreArch) + "]");
+  } else if (m.type === "audio") texto = "[Audio de voz]";
+  else if (m.type === "location") texto = "[Ubicación: " + (m.location?.name || "") + " " + (m.location?.address || "") + " (" + m.location?.latitude + ", " + m.location?.longitude + ")]";
+  else texto = "[" + m.type + "]";
+
+  const nuevo = await guardarMensaje(conv, "entrante", texto, m.id, "tel:" + m.from, media);
+  if (!nuevo) return; // reintento de Meta
+  await marcarLeido(m.id);
+  if (conv.estado === "bot") {
+    if (m.type === "audio") { const id = await enviarTexto(m.from, "Por acá no puedo escuchar audios 🙏 ¿Me lo escribes?"); await guardarMensaje(conv, "saliente", "Por acá no puedo escuchar audios 🙏 ¿Me lo escribes?", id, "bot"); return; }
+    await responder(conv, texto);
+  } else if (conv.estado === "derivada") {
+    await correo("WhatsApp (derivada): nuevo mensaje de +" + conv.telefono, "<p>" + esc(texto) + "</p><p>Responde desde el ERP (CRM → WhatsApp) o desde el celular.</p>");
+  } else if (conv.estado === "cerrada") {
+    // Vuelve a abrir con el bot.
+    await upd("wsp_conversaciones", "id=eq." + conv.id, { estado: "bot" });
+    conv.estado = "bot";
+    await responder(conv, texto);
+  }
+}
+
+async function procesarWebhook(body: Record<string, unknown>) {
+  const entradas = (body.entry || []) as Array<{ changes?: Array<{ value?: { messages?: MsgMeta[]; contacts?: Array<{ wa_id: string; profile?: { name?: string } }> } }> }>;
+  for (const e of entradas) for (const c of e.changes || []) {
+    const v = c.value || {};
+    const nombres: Record<string, string> = {};
+    for (const ct of v.contacts || []) nombres[ct.wa_id] = (ct.profile && ct.profile.name) || "";
+    for (const m of v.messages || []) {
+      try { await procesarEntrante(m, nombres[m.from] || ""); }
+      catch (err) { console.error("whatsapp-bot", m.id, String(err)); }
+    }
+  }
+}
+
+// ---------- Acciones del equipo desde el ERP ----------
+async function accionEquipo(req: Request, body: Record<string, unknown>) {
+  const u = await usuarioDeSesion(req);
+  if (!u) return json({ ok: false, error: "Sin sesión válida." }, 401);
+  const telefono = String(body.telefono || "").replace(/\D/g, "");
+  if (!telefono) return json({ ok: false, error: "Falta el teléfono." }, 400);
+  const conv = await conversacionDe(telefono, "");
+  if (body.accion === "enviar") {
+    const texto = String(body.texto || "").trim();
+    if (!texto) return json({ ok: false, error: "Mensaje vacío." }, 400);
+    let waId: string | null = null;
+    try { waId = await enviarTexto(telefono, texto); }
+    catch (e) { return json({ ok: false, error: "WhatsApp no aceptó el mensaje (si pasaron más de 24 h desde el último mensaje del cliente, solo se puede con una plantilla aprobada). " + String(e).slice(0, 200) }, 502); }
+    await guardarMensaje(conv, "saliente", texto, waId, u.email);
+    if (conv.estado === "bot") await upd("wsp_conversaciones", "id=eq." + conv.id, { estado: "derivada" });
+    return json({ ok: true, id: waId });
+  }
+  if (body.accion === "estado") {
+    const estado = String(body.estado || "");
+    if (!["bot", "derivada", "cerrada"].includes(estado)) return json({ ok: false, error: "Estado inválido." }, 400);
+    await upd("wsp_conversaciones", "id=eq." + conv.id, { estado, updated_at: new Date().toISOString() });
+    return json({ ok: true });
+  }
+  if (body.accion === "probar") {
+    // Verifica que los secretos estén y que Meta acepte el token (sin mandar mensajes).
+    const faltan = ["WSP_TOKEN", "WSP_PHONE_ID", "WSP_VERIFY_TOKEN", "WSP_APP_SECRET", "ANTHROPIC_API_KEY"].filter(k => !env(k));
+    if (faltan.length) return json({ ok: false, error: "Faltan secretos: " + faltan.join(", ") });
+    const r = await fetch(GRAPH + "/" + env("WSP_PHONE_ID") + "?fields=display_phone_number,verified_name,quality_rating", { headers: { Authorization: "Bearer " + env("WSP_TOKEN") } });
+    const d = await r.json().catch(() => ({}));
+    return json({ ok: r.ok, numero: d.display_phone_number, nombre: d.verified_name, calidad: d.quality_rating, error: r.ok ? undefined : JSON.stringify(d).slice(0, 300) });
+  }
+  return json({ ok: false, error: "Acción desconocida." }, 400);
+}
+
+// ---------- Entrada ----------
+Deno.serve(async (req: Request) => {
+  const url = new URL(req.url);
+  if (req.method === "GET") {
+    if (url.searchParams.get("hub.mode") === "subscribe" && url.searchParams.get("hub.verify_token") === env("WSP_VERIFY_TOKEN") && env("WSP_VERIFY_TOKEN")) {
+      return new Response(url.searchParams.get("hub.challenge") || "", { status: 200 });
+    }
+    return new Response("whatsapp-bot activo", { status: 200 });
+  }
+  if (req.method !== "POST") return json({ ok: false }, 405);
+  const cuerpo = await req.text();
+  let body: Record<string, unknown> = {};
+  try { body = JSON.parse(cuerpo || "{}"); } catch (_) { return json({ ok: false, error: "JSON inválido" }, 400); }
+
+  if (body.object === "whatsapp_business_account") {
+    if (!(await firmaValida(req, cuerpo))) return json({ ok: false, error: "Firma inválida" }, 401);
+    // Meta exige respuesta rápida: se procesa en segundo plano.
+    const trabajo = procesarWebhook(body).catch(err => console.error("whatsapp-bot", String(err)));
+    // deno-lint-ignore no-explicit-any
+    const rt = (globalThis as any).EdgeRuntime;
+    if (rt && typeof rt.waitUntil === "function") rt.waitUntil(trabajo); else await trabajo;
+    return json({ ok: true });
+  }
+  if (body.accion) {
+    try { return await accionEquipo(req, body); }
+    catch (e) { return json({ ok: false, error: String(e).slice(0, 300) }, 500); }
+  }
+  return json({ ok: false, error: "Petición no reconocida" }, 400);
+});
