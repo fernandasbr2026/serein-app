@@ -1173,7 +1173,7 @@ export default function CotizacionesModule({ cotizaciones = [], setCotizaciones 
 
   if (creando || editId) {
     const inicial = editId ? cotizaciones.find(c => c.id === editId) : (prellenada || nuevaCot(maxFolio + 1))
-    return <FormCotizacion key={inicial && inicial.id} esEdicion={!!editId} inicial={inicial} onGuardar={cot => { setPrellenada(null); guardar(cot) }} onCancelar={() => { setCreando(false); setEditId(null); setPrellenada(null) }} clientes={clientes} onAddCliente={onAddCliente} />
+    return <FormCotizacion key={editId || (prellenada && prellenada.id) || "nueva"} esEdicion={!!editId} inicial={inicial} onGuardar={cot => { setPrellenada(null); guardar(cot) }} onCancelar={() => { setCreando(false); setEditId(null); setPrellenada(null) }} clientes={clientes} onAddCliente={onAddCliente} />
   }
 
   if (modo === 'params') return <CotizadorParametros onVolver={() => setModo('rapida')} />
