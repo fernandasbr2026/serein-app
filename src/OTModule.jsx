@@ -3878,8 +3878,31 @@ export default function OTModule({ areasPermitidas = ['Santa Rosa', 'Istria'], o
   }
   // Automatismos (ventasOT.js): escribir producción en una OT «Cotizada» la pasa a «En ejecución»;
   // facturación completa → «Facturada»; todo cobrado → «Cerrada». Se aplican en cada punto de escritura.
+  // Una lista de registros con id (protocolos, fotos, partidas, despachos…) que llega desde la pantalla es la
+  // copia que la pantalla TENÍA más el cambio que la persona hizo. Hasta el 2026-12-22 se guardaba tal cual
+  // sobre lo más fresco: si otra persona había agregado un registro a esa misma lista (la copia de pantalla
+  // tiene minutos de atraso en una pestaña dormida o en el celular), ese registro desaparecía con el mismo
+  // conteo, sin que nada lo frenara. Ahora se calcula qué agregó, editó o quitó la persona respecto de lo que
+  // veía, y solo eso se aplica sobre la lista más fresca.
+  const esListaId = a => Array.isArray(a) && a.every(x => x && typeof x === 'object' && x.id != null)
+  const aplicarDiferencia = (fresca, vista, nueva) => {
+    if (!esListaId(nueva) || !esListaId(vista) || !esListaId(fresca) || (!nueva.length && !vista.length)) return nueva
+    const s = JSON.stringify
+    const V = new Map(vista.map(x => [String(x.id), x])), N = new Map(nueva.map(x => [String(x.id), x]))
+    const quitados = new Set(vista.filter(x => !N.has(String(x.id))).map(x => String(x.id)))
+    const out = fresca.filter(x => !quitados.has(String(x.id))).map(x => { const n = N.get(String(x.id)); const v = V.get(String(x.id)); return n && s(n) !== s(v) ? n : x })
+    const ids = new Set(out.map(x => String(x.id)))
+    nueva.forEach(x => { if (!ids.has(String(x.id)) && !V.has(String(x.id))) out.push(x) })
+    return out
+  }
+  const conListasPorDiferencia = (fresco, id, cambios) => {
+    const vista = (otsAll || []).find(o => o.id === id) || {}
+    const c = { ...(cambios || {}) }
+    Object.keys(c).forEach(k => { if (Array.isArray(c[k]) && Array.isArray(vista[k]) && Array.isArray(fresco[k])) c[k] = aplicarDiferencia(fresco[k], vista[k], c[k]) })
+    return c
+  }
   const actualizar = (id, cambios) => {
-    const nuevo = baseFresca().map(o => o.id === id ? conAutomatismos({ ...o, ...cambios }, Object.keys(cambios || {})) : o)
+    const nuevo = baseFresca().map(o => o.id === id ? conAutomatismos({ ...o, ...conListasPorDiferencia(o, id, cambios) }, Object.keys(cambios || {})) : o)
     try { localStorage.setItem('serein_ots', JSON.stringify(nuevo)) } catch (e) {}
     setOts(nuevo)
     pushState()
@@ -4009,7 +4032,7 @@ export default function OTModule({ areasPermitidas = ['Santa Rosa', 'Istria'], o
     let fresco = null
     try { fresco = JSON.parse(localStorage.getItem('serein_ots') || 'null') } catch (e) {}
     const base = Array.isArray(fresco) ? fresco : otsAll
-    const nuevo = base.map(o => o.id === id ? conAutomatismos({ ...o, protocolos: cambios.protocolos }, ['protocolos']) : o)
+    const nuevo = base.map(o => o.id === id ? conAutomatismos({ ...o, protocolos: conListasPorDiferencia(o, id, { protocolos: cambios.protocolos }).protocolos }, ['protocolos']) : o)
     try { localStorage.setItem('serein_ots', JSON.stringify(nuevo)) } catch (e) {}
     setOts(nuevo)
     pushState()
