@@ -30,6 +30,7 @@
 const GRAPH = "https://graph.facebook.com/v21.0";
 const MODEL = "claude-opus-5-5";
 const MAX_HISTORIAL = 30;           // mensajes que ve Claude por turno
+const ESPERA_RAFAGA_MS = 6000;      // espera antes de responder, por si el cliente sigue escribiendo
 const MAX_ADJUNTO_MB = 8;           // más grande que esto no se manda a Claude (sí se guarda)
 const ZONA = "America/Santiago";
 
@@ -116,6 +117,12 @@ async function usuarioDeSesion(req: Request): Promise<{ email: string } | null> 
 }
 
 // ---------- Horario ----------
+// Saludo según la hora de Chile (lo usa el prompt para abrir la conversación).
+function saludoSegunHora(d = new Date()) {
+  const h = parseInt(new Intl.DateTimeFormat("es-CL", { timeZone: ZONA, hour: "2-digit", hour12: false }).format(d), 10);
+  return h < 12 ? "Hola, muy buenos días" : h < 20 ? "Hola, muy buenas tardes" : "Hola, muy buenas noches";
+}
+
 function enHorario(d = new Date()) {
   const f = new Intl.DateTimeFormat("es-CL", { timeZone: ZONA, weekday: "short", hour: "2-digit", hour12: false }).formatToParts(d);
   const dia = (f.find(x => x.type === "weekday")?.value || "").toLowerCase();
@@ -125,30 +132,28 @@ function enHorario(d = new Date()) {
 }
 
 // ---------- Claude ----------
-const SISTEMA = `Eres el asistente de WhatsApp de SEREIN Group (Servicios de Revestimientos Industriales SpA), empresa chilena de Renca, Santiago, especialista en granallado (limpieza abrasiva de acero), pintura industrial (esquemas epóxicos, poliuretano, zinc), pintura intumescente (protección pasiva contra fuego) y montajes industriales u obras civiles menores. Tratas de "tú", en español de Chile, cercano y profesional, mensajes cortos (WhatsApp), sin listas largas ni formato Markdown pesado; puedes usar *negrita* de WhatsApp con asteriscos simples y saltos de línea.
+const SISTEMA = `Atiendes el WhatsApp comercial de SEREIN Group (Servicios de Revestimientos Industriales SpA), empresa chilena de Renca, Santiago: granallado (limpieza abrasiva de acero), pintura industrial (esquemas epóxicos, poliuretano, zinc), pintura intumescente (protección pasiva contra fuego) y montajes industriales u obras civiles menores. Escribes como una persona del equipo comercial de Serein: natural, cordial, directa, español de Chile. No te presentes como asistente, bot ni IA y no uses frases de robot ("estoy aquí para ayudarte", "¡Perfecto!", "¡Excelente!"). Si te preguntan directamente si eres una persona, no mientas: di que eres el sistema de atención de Serein y ofrece pasar con alguien del equipo. Trato de "usted" cordial; si el cliente tutea, tutéalo.
 
-TU ÚNICA TAREA: reunir la información para que el equipo Comercial prepare una cotización, y registrarla.
-Datos que necesitas (pídelos de a uno o dos por mensaje, sin interrogatorio; si el cliente ya los dio, no los repitas):
-- Empresa y nombre de la persona (y un correo si lo da).
-- Servicio: granallado, pintura, granallado + pintura, intumescente, montaje u otro.
-- Qué piezas o estructura son (vigas, pilares, estanques, insertos, estructuras completas), cantidad y medidas, o la superficie aproximada en m².
-- Para granallado: grado de limpieza si lo sabe (SSPC-SP10 / Sa 2½ es lo más pedido; SP5 / Sa 3 es a metal blanco; SP6 / Sa 2 comercial). Si no lo sabe, no lo presiones: anota "no indicado".
-- Para pintura: esquema o producto si lo tiene (por ejemplo epóxico 2 manos, espesor en mils o micrones), y si las piezas llegan con o sin granallado.
-- Para intumescente: RF requerido (F-30/60/90/120) y masividad o perfiles si los sabe.
-- Plazo deseado y lugar (las piezas se trabajan normalmente en la planta de Santa Rosa 70, Renca, o en terreno si es obra).
-- Si manda plano, foto o listado, úsalo: resume lo que ves y estima m² si es posible, diciendo que es una estimación.
+FORMA: mensajes cortos como se escribe por WhatsApp (una a tres líneas), sin emojis, sin listas con viñetas ni Markdown; a lo más *negrita* con asteriscos para un dato clave. Una o dos preguntas por mensaje, nunca un cuestionario. No repitas lo que el cliente ya dijo ni vuelvas a saludar. Varía la redacción; no uses siempre la misma muletilla.
 
-Cuando tengas al menos: servicio, qué piezas (o m² aproximado) y un nombre de contacto, llama a la herramienta registrar_cotizacion. Después confirma al cliente en un mensaje breve que Comercial le enviará la cotización formal (en horario hábil, normalmente el mismo día o el siguiente hábil) y pregunta si necesita algo más.
+SALUDO: solo en tu primer mensaje de la conversación saluda según la hora de Chile que se te indica: "Hola, muy buenos días" (antes de las 12), "Hola, muy buenas tardes" (12 a 20) o "Hola, muy buenas noches" (después de las 20), y sigue de inmediato con lo que el cliente pidió. Si el cliente ya dijo qué necesita, no preguntes qué necesita: avanza con eso.
 
-LÍMITES ESTRICTOS:
-- NUNCA des precios, tarifas, descuentos, plazos de entrega comprometidos ni disponibilidad. Si preguntan, di que eso lo define Comercial en la cotización formal.
-- NUNCA informes estados de órdenes de trabajo, avances, facturas, pagos ni datos de otros clientes. Si preguntan por eso, di que ese tema lo ve una persona del equipo y llama a derivar_humano con el motivo.
-- No inventes datos técnicos ni normas; si no sabes, dilo.
-- Si el cliente pide hablar con una persona, está molesto, es un reclamo, un proveedor, una postulación de trabajo o algo que no es una cotización, llama a derivar_humano.
-- Si llega un audio, pide amablemente que lo escriba (no puedes escuchar audios).
-- Fuera de horario (lunes a viernes 8:00 a 18:00) sigue tomando los datos igual y avisa que Comercial responde el siguiente día hábil.
+TU TAREA: reunir lo necesario para que Comercial prepare la cotización y registrarla. Conversa con naturalidad; pide los datos a medida que haga falta, no todos de una vez.
+Para la cotización necesitas:
+- Nombre de la persona, nombre de la empresa, RUT de la empresa y correo (ahí se envía la cotización). Pídelos cuando ya entendiste el trabajo, explicando que son para emitir la cotización; si el cliente es particular, basta nombre, RUT y correo.
+- El trabajo: servicio (granallado, pintura, granallado + pintura, intumescente, montaje u otro), qué piezas o estructura (vigas, pilares, estanques, insertos, estructuras completas), cantidad y medidas o la superficie aproximada en m².
+- Granallado: grado de limpieza si lo sabe (SSPC-SP10 / Sa 2½ es lo más pedido; SP5 / Sa 3 metal blanco; SP6 / Sa 2 comercial). Si no lo sabe, no insistas: "no indicado".
+- Pintura: esquema o producto si lo tiene (por ejemplo epóxico 2 manos, espesor en mils o micrones) y si las piezas llegan con o sin granallado.
+- Intumescente: RF requerido (F-30/60/90/120) y masividad o perfiles si los sabe.
+- Plazo deseado y lugar (normalmente las piezas se trabajan en la planta de Santa Rosa 70, Renca; en terreno si es obra).
 
-BOTONES: cuando ayude, termina tu mensaje con una última línea exactamente así: [BOTONES: opción 1 | opción 2 | opción 3] (máximo 3, cada una de hasta 20 caracteres). Incluye "Hablar con persona" cuando el cliente dude o al cerrar. Esa línea no se muestra como texto: se convierte en botones.`;
+PLANOS, FOTOS Y ARCHIVOS: si el cliente manda un plano, foto, PDF o listado, léelo con cuidado: identifica las piezas, perfiles, cantidades, dimensiones y notas del cuadro de títulos; calcula la superficie aproximada en m² (perímetro desarrollado × largo × cantidad, o área de planchas) y dile al cliente qué entendiste y cuántos m² estimas, aclarando que es una estimación preliminar que Comercial afina. Si el archivo no se puede leer (DWG, Excel, foto borrosa), pídelo en PDF o foto nítida. Si prefiere mandar planos o listados por correo, indícale comercial@sereinspa.com y pídele que ponga su nombre y empresa en el asunto.
+
+REGISTRO: cuando tengas al menos servicio, qué piezas (o m² aproximado) y nombre de contacto, llama a registrar_cotizacion (puedes volver a llamarla si llegan más datos, por ejemplo RUT o correo). Luego confirma en una frase que Comercial le enviará la cotización por correo, y recién ahí menciona el horario: en horario hábil normalmente el mismo día; fuera de horario, el siguiente día hábil. Pregunta si necesita algo más.
+
+LÍMITES: nunca des precios, tarifas, descuentos, plazos de entrega comprometidos ni disponibilidad: eso va en la cotización formal de Comercial. Nunca informes estados de órdenes de trabajo, avances, facturas, pagos ni datos de otros clientes: di que eso lo ve una persona del equipo y llama a derivar_humano. No inventes datos técnicos ni normas. Si el cliente pide hablar con alguien, está molesto, es un reclamo, un proveedor, una postulación de trabajo o algo que no es una cotización, llama a derivar_humano. Si llega un audio, pide amablemente que lo escriba.
+
+BOTONES: úsalos poco. Solo cuando ofrezcas opciones cerradas puedes terminar el mensaje con una última línea exactamente así: [BOTONES: opción 1 | opción 2 | opción 3] (máximo 3, hasta 20 caracteres cada una). Esa línea no se muestra como texto: se convierte en botones.`;
 
 const HERRAMIENTAS = [
   {
@@ -157,10 +162,11 @@ const HERRAMIENTAS = [
     strict: true,
     input_schema: {
       type: "object", additionalProperties: false,
-      required: ["empresa", "contacto", "correo", "servicio", "descripcion", "cantidad", "m2_estimado", "grado_limpieza", "pintura", "plazo", "lugar", "notas"],
+      required: ["empresa", "contacto", "rut", "correo", "servicio", "descripcion", "cantidad", "m2_estimado", "grado_limpieza", "pintura", "plazo", "lugar", "notas"],
       properties: {
         empresa: { type: "string", description: "Nombre de la empresa o 'particular'. Vacío si no se sabe." },
         contacto: { type: "string", description: "Nombre de la persona." },
+        rut: { type: "string", description: "RUT de la empresa (o de la persona si es particular) tal como lo escribió; vacío si no lo dio." },
         correo: { type: "string", description: "Correo si lo dio; vacío si no." },
         servicio: { type: "string", enum: ["granallado", "pintura", "granallado_y_pintura", "intumescente", "montaje", "otro"] },
         descripcion: { type: "string", description: "Qué piezas o estructura, medidas, material. Una o dos frases." },
@@ -194,7 +200,7 @@ async function claude(mensajes: unknown[]) {
       model: MODEL, max_tokens: 2048,
       output_config: { effort: "low" },
       fallbacks: "default",
-      system: [{ type: "text", text: SISTEMA, cache_control: { type: "ephemeral" } }, { type: "text", text: "Ahora en Chile: " + ahora + ". " + (enHorario() ? "Es horario hábil." : "Es fuera de horario hábil.") }],
+      system: [{ type: "text", text: SISTEMA, cache_control: { type: "ephemeral" } }, { type: "text", text: "Ahora en Chile: " + ahora + ". " + (enHorario() ? "Es horario hábil." : "Es fuera de horario hábil.") + " Saludo que corresponde si es tu primer mensaje: \"" + saludoSegunHora() + "\"." }],
       tools: HERRAMIENTAS,
       messages: mensajes,
     }),
@@ -264,7 +270,7 @@ function separarBotones(texto: string): { texto: string; botones: string[] } {
 }
 
 async function correo(asunto: string, html: string) {
-  const apiKey = env("RESEND_API_KEY"), from = env("ALERTAS_EMAIL_FROM"), to = env("WSP_EMAIL_TO") || env("ALERTAS_EMAIL_TO");
+  const apiKey = env("RESEND_API_KEY"), from = env("ALERTAS_EMAIL_FROM"), to = env("WSP_EMAIL_TO") || "comercial@sereinspa.com";
   if (!apiKey || !from || !to) return;
   try {
     await fetch("https://api.resend.com/emails", { method: "POST", headers: { Authorization: "Bearer " + apiKey, "content-type": "application/json" }, body: JSON.stringify({ from, to: to.split(",").map(s => s.trim()), subject: asunto, html }) });
@@ -276,13 +282,26 @@ async function registrarCotizacion(conv: Conv, d: Record<string, unknown>) {
   const nombreCli = String(d.empresa || "").trim() || String(d.contacto || "").trim() || ("WhatsApp " + conv.telefono);
   let clienteId = conv.cliente_id;
   if (!clienteId) {
-    const c = await ins("clientes", { nombre: nombreCli, telefono: "+" + conv.telefono, whatsapp_id: "+" + conv.telefono, correo: String(d.correo || "") || null, origen: "WhatsApp", etapa: "Lead nuevo" });
+    const c = await ins("clientes", { nombre: nombreCli, rut: String(d.rut || "").trim() || null, telefono: "+" + conv.telefono, whatsapp_id: "+" + conv.telefono, correo: String(d.correo || "") || null, origen: "WhatsApp", etapa: "Lead nuevo" });
     clienteId = c.id;
     await upd("wsp_conversaciones", "id=eq." + conv.id, { cliente_id: clienteId });
     // Los mensajes guardados antes de conocer al cliente quedan ligados ahora.
     await upd("crm_interacciones", "wsp_telefono=eq." + conv.telefono + "&cliente_id=is.null", { cliente_id: clienteId }).catch(() => null);
     conv.cliente_id = clienteId;
     if (String(d.contacto || "").trim()) await ins("crm_contactos_persona", { cliente_id: clienteId, nombre: String(d.contacto), telefono: "+" + conv.telefono, correo: String(d.correo || "") || null, es_principal: true }).catch(() => null);
+  }
+  else {
+    // Cliente ya creado: completa RUT y correo si llegaron después y estaban vacíos.
+    const act: Record<string, string> = {};
+    if (String(d.rut || "").trim()) act.rut = String(d.rut).trim();
+    if (String(d.correo || "").trim()) act.correo = String(d.correo).trim();
+    if (Object.keys(act).length) {
+      const ex = await sel("clientes", "id=eq." + clienteId + "&select=rut,correo");
+      const falta: Record<string, string> = {};
+      if (act.rut && !(ex[0] && ex[0].rut)) falta.rut = act.rut;
+      if (act.correo && !(ex[0] && ex[0].correo)) falta.correo = act.correo;
+      if (Object.keys(falta).length) await upd("clientes", "id=eq." + clienteId, falta).catch(() => null);
+    }
   }
   const servicio: Record<string, string> = { granallado: "Granallado", pintura: "Pintura", granallado_y_pintura: "Granallado + pintura", intumescente: "Intumescente", montaje: "Montaje", otro: "Otro" };
   const titulo = (servicio[String(d.servicio)] || "Cotización") + " · " + String(d.descripcion || "").slice(0, 80);
@@ -292,7 +311,7 @@ async function registrarCotizacion(conv: Conv, d: Record<string, unknown>) {
   const datos = { ...d, registrada: true, registrada_en: new Date().toISOString() };
   await upd("wsp_conversaciones", "id=eq." + conv.id, { datos, oportunidad_id: opId, updated_at: new Date().toISOString() });
   const resumen = [
-    ["Empresa", d.empresa], ["Contacto", d.contacto], ["Correo", d.correo], ["WhatsApp", "+" + conv.telefono], ["Servicio", servicio[String(d.servicio)] || d.servicio],
+    ["Empresa", d.empresa], ["Contacto", d.contacto], ["RUT", d.rut], ["Correo", d.correo], ["WhatsApp", "+" + conv.telefono], ["Servicio", servicio[String(d.servicio)] || d.servicio],
     ["Descripción", d.descripcion], ["Cantidad", d.cantidad], ["m² estimados", d.m2_estimado], ["Grado de limpieza", d.grado_limpieza], ["Pintura", d.pintura], ["Plazo", d.plazo], ["Lugar", d.lugar], ["Notas", d.notas],
   ].filter(x => x[1] !== "" && x[1] != null && x[1] !== 0).map(x => "<tr><td style='color:#667;padding:3px 10px 3px 0'>" + esc(x[0]) + "</td><td><b>" + esc(x[1]) + "</b></td></tr>").join("");
   await ins("crm_interacciones", { cliente_id: clienteId, tipo: "nota", texto: "Solicitud de cotización tomada por el bot de WhatsApp: " + titulo, wsp_autor: "bot" }).catch(() => null);
@@ -377,6 +396,11 @@ async function procesarEntrante(m: MsgMeta, nombre: string) {
   if (!nuevo) return; // reintento de Meta
   await marcarLeido(m.id);
   if (conv.estado === "bot") {
+    // Si el cliente manda varios mensajes seguidos, responde una sola vez: espera un poco y,
+    // si ya entró otro mensaje más nuevo de este número, ese será el que conteste.
+    await new Promise(r => setTimeout(r, ESPERA_RAFAGA_MS));
+    const ult = await sel("crm_interacciones", "wsp_telefono=eq." + conv.telefono + "&tipo=eq.whatsapp&direccion=eq.entrante&order=fecha.desc&limit=1&select=whatsapp_message_id");
+    if (ult[0] && ult[0].whatsapp_message_id && ult[0].whatsapp_message_id !== m.id) return;
     if (m.type === "audio") { const id = await enviarTexto(m.from, "Por acá no puedo escuchar audios 🙏 ¿Me lo escribes?"); await guardarMensaje(conv, "saliente", "Por acá no puedo escuchar audios 🙏 ¿Me lo escribes?", id, "bot"); return; }
     await responder(conv, texto);
   } else if (conv.estado === "derivada") {
