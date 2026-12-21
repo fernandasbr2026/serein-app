@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { ocsSinFacturaProveedor, pagosProveedorPorVencer, cobrosPorVencer, textoAvisoCobro, resumenAlarmas, etapaCobranza, clientesSinCorreo, correoDeCliente, formaPagoOC, textoCondicionOC, vencimientoOC, saldoCobroDe } from './alarmas.js'
+import { ocsSinFacturaProveedor, pagosProveedorPorVencer, cobrosPorVencer, textoAvisoCobro, resumenAlarmas, etapaCobranza, clientesSinCorreo, correoDeCliente, pendientesLimpieza, formaPagoOC, textoCondicionOC, vencimientoOC, saldoCobroDe } from './alarmas.js'
 
 const HOY = '2026-12-17'
 const ocs = [
@@ -73,4 +73,16 @@ test('resumen', () => {
   assert.equal(r.hay, true); assert.equal(r.pagosVencidos.length, 1); assert.equal(r.pagosPorVencer.length, 1)
   assert.equal(r.cobrosVencidos.length, 1); assert.equal(r.cobrosPorVencer.length, 1); assert.equal(r.sinFactura.length, 2)
   assert.equal(resumenAlarmas({ hoy: HOY }).hay, false)
+})
+
+test('pendientes de limpieza por encargado', () => {
+  const g = pendientesLimpieza({ hoy: HOY, ocs, facturas, clientes: [],
+    ots: [{ id: 1, numero: 'OT-1', estado: 'En producción', fecha: '2026-12-01', montoCotizado: 0 }, { id: 2, numero: 'OT-2', estado: 'En producción', fecha: HOY, montoCotizado: 0 }, { id: 3, numero: 'OT-3', estado: 'Cerrada', montoCotizado: 1000, ventas: [] }, { id: 4, numero: 'OT-4', estado: 'Cerrada', montoCotizado: 1000, ventas: [{ folio: '12', neta: 1000 }], cotizacion: 'COT 900' }, { id: 5, numero: 'OT-5', eliminada: true, estado: 'En producción', fecha: '2026-01-01' }],
+    cotizaciones: [{ id: 'c1', folio: '900', estado: 'Aprobada' }, { id: 'c2', folio: '901', estado: 'Aprobada' }, { id: 'c3', folio: '902', estado: 'Rechazada' }] })
+  const por = Object.fromEntries(g.map(x => [x.clave, x.items.map(i => i.etiqueta)]))
+  assert.deepEqual(por.ot_sin_monto, ['OT-1'])            // OT-2 es nueva (gracia), OT-5 eliminada
+  assert.deepEqual(por.ot_cerrada_sin_factura, ['OT-3'])
+  assert.equal(por.oc_sin_factura.length, 2)
+  assert.deepEqual(por.cot_aprobada_sin_ot, ['COT 901'])  // la 900 tiene OT-4
+  assert.ok(g.every(x => x.encargado && x.destino && x.accion))
 })

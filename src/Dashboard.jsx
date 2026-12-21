@@ -48,7 +48,7 @@ const InventarioModule = lazy(() => import('./InventarioModule.jsx'))
 const CubicacionesModule = lazy(() => import('./cubicaciones/CubicacionesModule.jsx'))
 const RegistrosFotograficosModule = lazy(() => import('./registros/RegistrosFotograficosModule.jsx'))
 import VisorFotos from './VisorFotos.jsx'
-import { PanelAlarmas } from './AlarmasPanel.jsx'
+import { PanelAlarmas, PendientesLimpieza } from './AlarmasPanel.jsx'
 const CargandoModulo = () => <div style={{ padding: 28, color: '#6B7580', fontSize: 13 }}>Cargando módulo…</div>
 // Paleta reskineada a la identidad Serein 2026 — mismas claves, solo cambian los valores hex.
 const C = { azul: SEREIN.ink, teal: '#0E7A8F', ambar: SEREIN.orange, rojo: SEREIN.red, verde: SEREIN.green, carbon: SEREIN.text, niebla: SEREIN.fog }
@@ -974,6 +974,7 @@ export default function Dashboard({ perfil, email, onLogout }) {
       <div style={{ padding: esMovil ? '14px 12px' : '26px 30px', maxWidth: 1280, margin: '0 auto' }}>
               <PageHeader titulo={nombreTab(areaSel)} perfil={perfil} email={email} onMenu={() => setMenuMovil(true)} />
         {esGerencia && !['ORGANIGRAMA', 'CRM', 'ASESOR', 'USUARIOS'].includes(areaSel) && <PanelAlarmas ocs={pp.ocs || []} facturas={facturas} onIr={setAreaSel} />}
+        {!['ORGANIGRAMA', 'CRM', 'ASESOR', 'USUARIOS', 'AVANCE', 'CUBICACIONES', 'REGISTROS_FOTOS'].includes(areaSel) && <PendientesLimpieza ots={ots} ocs={pp.ocs || []} facturas={facturas} clientes={(contactos && contactos.clientes) || []} cotizaciones={cotizaciones} puedeVer={d => esGerencia || puedeVer(d) || (d === 'Santa Rosa' && (puedeVer('Istria') || puedeVer('Proyectos')))} onIr={setAreaSel} />}
         {esModuloOrganigrama ? (<Suspense fallback={<CargandoModulo />}><OrganigramaModule esGerencia={esGerencia} /></Suspense>) : esModuloCRM ? (<Suspense fallback={<CargandoModulo />}><CRMModule /></Suspense>) : esModuloAsesor && puedeVer('ASESOR') ? (<Suspense fallback={<CargandoModulo />}><AsesorModule fin={fin} pp={pp} proyectos={proyectos} ots={ots} params={params} onIr={setAreaSel} /></Suspense>) : esModuloLibroCompras && puedeVer('LIBRO_COMPRAS') ? (<Suspense fallback={<CargandoModulo />}><LibroComprasModule esGerencia={esGerencia} ots={ots} factoringList={params.factoring || []} proyectos={proyectos} setProyectos={setProyectos} pp={pp} setPp={setPp} /></Suspense>) : esModuloLibroVentas && puedeVer('LIBRO_VENTAS') ? (<Suspense fallback={<CargandoModulo />}><LibroVentasModule ots={ots} proyectos={proyectos} facturas={facturas} setFacturas={setFacturas} params={params} onIr={setAreaSel} /></Suspense>) : esModuloProyectos && puedeVer('GESTION_PROYECTOS') ? (() => {
           // proyectosIdsPermitidos filtra por p.ot (el N de OT/cotizacion del
           // proyecto). setProyectosSeguro fusiona el resultado del modulo
