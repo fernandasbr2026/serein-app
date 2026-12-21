@@ -208,10 +208,15 @@ function htmlAviso(a: Aviso, carpetaLink: string | null, archivo: string, client
   const boton = carpetaLink ? `<p style="margin:22px 0"><a href="${carpetaLink}" style="background:#F77716;color:#fff;text-decoration:none;font-weight:700;padding:12px 20px;border-radius:8px;display:inline-block">Abrir la carpeta de protocolos</a></p>` : "";
   const cuerpo = a.bienvenida
     ? `<p style="font-size:14px;line-height:1.6">${saludo}:</p>
-<p style="font-size:14px;line-height:1.6">Desde hoy SEREIN le entrega los <b>protocolos de calidad</b> de su trabajo de forma automática. Cada vez que cerremos un protocolo (inicio de granallado, granallado y pintura o ensayo de adherencia) recibirá un correo como este con el PDF adjunto.</p>
-<p style="font-size:14px;line-height:1.6">Además dejamos para usted una <b>carpeta compartida en Google Drive</b> donde quedan todos los protocolos de esta nota de venta, siempre al día. La compartimos como lectura con este mismo correo.</p>
+<p style="font-size:14px;line-height:1.6">Le damos la bienvenida al <b>acceso en línea a sus protocolos de calidad</b> de SEREIN. Desde hoy, cada vez que Control de Calidad cierre un protocolo de un trabajo suyo, usted lo recibirá en este correo con el PDF adjunto, sin tener que pedirlo.</p>
+<p style="font-size:14px;line-height:1.6"><b>¿Qué protocolos recibirá?</b><br>
+· <b>PIG</b> – Protocolo de inicio de granallado: condiciones ambientales, perfil de anclaje y grado de limpieza.<br>
+· <b>PGP</b> – Protocolo de granallado y pintura: espesores de película por capa y total, con los instrumentos y sus certificados.<br>
+· <b>Ensayo de adherencia</b>: resultado del ensayo según la norma aplicada.</p>
+<p style="font-size:14px;line-height:1.6"><b>Su carpeta compartida.</b> Cada nota de venta tiene una carpeta en Google Drive donde quedan todos sus protocolos, siempre al día. La compartimos como lectura con este mismo correo; si usa una cuenta Google, la verá en «Compartido conmigo». Cuando iniciemos un trabajo nuevo le llegará el enlace de su carpeta sin un nuevo correo de bienvenida.</p>
 ${boton}
-<p style="font-size:14px;line-height:1.6">Adjuntamos el primer protocolo: <b>${esc(a.protocolo || archivo)}</b>.</p>`
+<p style="font-size:14px;line-height:1.6">Adjuntamos el primer protocolo: <b>${esc(a.protocolo || archivo)}</b>.</p>
+<p style="font-size:14px;line-height:1.6">Si desea que estos avisos lleguen también a otra persona de su empresa, responda este correo y lo agregamos.</p>`
     : `<p style="font-size:14px;line-height:1.6">${saludo}:</p>
 <p style="font-size:14px;line-height:1.6">Se cerró un nuevo protocolo de calidad de su trabajo: <b>${esc(a.protocolo || archivo)}</b>. Va adjunto en PDF y ya quedó también en su carpeta compartida.</p>
 ${boton}`;
@@ -228,7 +233,7 @@ async function enviarAvisoCliente(a: Aviso, pdfBase64: string, archivo: string, 
   const copia = (Deno.env.get("ALERTAS_EMAIL_TO") || "").split(",").map(x => x.trim()).filter(correoValido);
   if (!apiKey || !from) return { ok: false, error: "Faltan los secretos RESEND_API_KEY o ALERTAS_EMAIL_FROM." };
   const asunto = a.bienvenida
-    ? `Sus protocolos de calidad en línea · ${cliente}${nv ? " · NV " + nv : ""} · SEREIN`
+    ? `Bienvenida: acceso a sus protocolos de calidad · ${cliente} · SEREIN`
     : `Nuevo protocolo: ${a.protocolo || archivo}${nv ? " · NV " + nv : ""} · SEREIN`;
   const res = await fetch("https://api.resend.com/emails", {
     method: "POST", headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" },
