@@ -73,14 +73,62 @@ export const ultimoAviso = x => { const a = (x && x.avisosCobro) || []; return a
 // Texto del aviso al cliente (correo o WhatsApp). Cortés, con lo que necesita para pagar.
 const clp = n => '$' + Math.round(n || 0).toLocaleString('es-CL')
 const fechaCL = s => /^\d{4}-\d{2}-\d{2}/.test(String(s || '')) ? s.slice(8, 10) + '/' + s.slice(5, 7) + '/' + s.slice(0, 4) : (s || '')
-export function textoAvisoCobro(x, { hoy = hoyISO(), empresa = 'SEREIN Group', contacto = '' } = {}) {
+// ---------- Cobranza (2026-12-21, pedido de Fernanda) ----------
+// Etapas según los días de atraso. Las mismas en la función alertas-diarias
+// (que manda los correos automáticos cada mañana) y en el botón «Enviar cobranza».
+//   por_vencer : todavía no vence (recordatorio).
+//   vencida    : 1 a 7 días de atraso → pedir fecha de pago; avisar que a los 15 días va al Boletín Comercial.
+//   segundo    : 8 a 14 días de atraso → segundo aviso, cuántos días quedan.
+//   boletin    : 15 días o más → se informa al Boletín Comercial.
+export const DIAS_BOLETIN = 15
+export const etapaCobranza = dias => dias === null || dias === undefined ? null : dias >= 0 ? 'por_vencer' : dias > -8 ? 'vencida' : dias > -DIAS_BOLETIN ? 'segundo' : 'boletin'
+export const nombreEtapaCobranza = e => ({ por_vencer: 'Recordatorio', vencida: 'Primer aviso', segundo: 'Segundo aviso', boletin: 'Aviso Boletín Comercial' }[e] || e || '')
+export const DATOS_PAGO = { banco: 'Banco de Chile', tipo: 'Cuenta corriente', cuenta: '532147409', titular: 'Servicios de Revestimientos Industriales SpA', rut: '76.860.656-0' }
+
+export function textoAvisoCobro(x, { hoy = hoyISO(), empresa = 'SEREIN Group', contacto = '', correoRespuesta = '' } = {}) {
   const dias = diasParaVencer(x.vencimiento, hoy)
   const saldo = saldoCobroDe(x)
-  const cuando = dias === null ? '' : dias < 0 ? `venció el ${fechaCL(x.vencimiento)} (hace ${-dias} día${-dias === 1 ? '' : 's'})` : dias === 0 ? `vence hoy, ${fechaCL(x.vencimiento)}` : `vence el ${fechaCL(x.vencimiento)} (en ${dias} día${dias === 1 ? '' : 's'})`
-  const asunto = `${empresa} · Factura N° ${x.numero}${dias !== null && dias < 0 ? ' vencida' : ' por vencer'}`
-  const factoring = x.estado === 'Factoring' ? `\nEsta factura fue cedida a factoring: el pago debe hacerse a la entidad de factoring indicada en la factura, no a ${empresa}.\n` : ''
-  const cuerpo = `Estimados ${x.cliente || 'señores'}:\n\nLes recordamos que la factura N° ${x.numero}${x.oc ? ` (OC ${x.oc})` : ''}, emitida el ${fechaCL(x.fecha_emision)} por ${clp(brutoDe(x))}, ${cuando}.${saldo < brutoDe(x) ? ` Saldo pendiente: ${clp(saldo)}.` : ''}\n${factoring}\nSi el pago ya fue realizado, agradecemos enviarnos el comprobante para registrarlo. Ante cualquier consulta quedamos atentos.\n\nSaludos cordiales,\n${empresa}${contacto ? '\n' + contacto : ''}`
-  return { asunto, cuerpo, dias, saldo }
+  const etapa = etapaCobranza(dias)
+  const bruto = brutoDe(x)
+  const ref = `factura N° ${x.numero}${x.oc ? ` (OC ${x.oc})` : ''}, emitida el ${fechaCL(x.fecha_emision)} por ${clp(bruto)}${saldo < bruto ? ` (saldo pendiente ${clp(saldo)})` : ''}`
+  const atraso = dias === null ? '' : -dias === 1 ? '1 día' : `${-dias} días`
+  const faltan = dias === null ? 0 : Math.max(0, DIAS_BOLETIN + dias)
+  const comprobante = `Si la factura ya se encuentra pagada, le agradeceremos enviarnos el comprobante de pago${correoRespuesta ? ` a ${correoRespuesta}` : ' respondiendo a este correo'}, para registrarlo y dejar sin efecto este aviso.`
+  const pago = `Datos para transferencia: ${DATOS_PAGO.titular}, RUT ${DATOS_PAGO.rut}, ${DATOS_PAGO.banco}, ${DATOS_PAGO.tipo} ${DATOS_PAGO.cuenta}.`
+  const factoring = x.estado === 'Factoring' ? `\nImportante: esta factura fue cedida a factoring, por lo que el pago debe hacerse a la entidad de factoring indicada en el documento, no a ${empresa}.\n` : ''
+  let asunto, centro
+  if (etapa === 'por_vencer') {
+    asunto = `${empresa} · Factura N° ${x.numero} vence el ${fechaCL(x.vencimiento)}`
+    centro = `Les recordamos que la ${ref} ${dias === 0 ? 'vence hoy' : `vence el ${fechaCL(x.vencimiento)} (en ${dias} día${dias === 1 ? '' : 's'})`}.\n\nAgradeceremos programar su pago dentro del plazo.`
+  } else if (etapa === 'vencida') {
+    asunto = `${empresa} · Factura N° ${x.numero} vencida: solicitud de fecha de pago`
+    centro = `Les informamos que la ${ref} se encuentra VENCIDA desde el ${fechaCL(x.vencimiento)} (${atraso} de atraso).\n\nLe solicitamos indicarnos la fecha en que se realizará el pago.\n\nLe recordamos que, cumplidos ${DIAS_BOLETIN} días desde el vencimiento, la factura será informada en el Boletín Comercial.`
+  } else if (etapa === 'segundo') {
+    asunto = `${empresa} · Segundo aviso: factura N° ${x.numero} vencida hace ${atraso}`
+    centro = `Les escribimos por segunda vez respecto de la ${ref}, VENCIDA desde el ${fechaCL(x.vencimiento)} (${atraso} de atraso), sin que hayamos recibido el pago ni una fecha comprometida.\n\nLe solicitamos indicarnos la fecha de pago a la brevedad.\n\nQuedan ${faltan} día${faltan === 1 ? '' : 's'} para que se cumplan los ${DIAS_BOLETIN} días de vencimiento, momento en que la factura será informada en el Boletín Comercial.`
+  } else {
+    asunto = `${empresa} · Factura N° ${x.numero}: ${DIAS_BOLETIN} días de vencimiento, informe al Boletín Comercial`
+    centro = `La ${ref} se encuentra VENCIDA desde el ${fechaCL(x.vencimiento)} (${atraso} de atraso), cumpliendo el plazo de ${DIAS_BOLETIN} días informado en nuestros avisos anteriores.\n\nEn consecuencia, corresponde informar la factura en el Boletín Comercial, salvo que recibamos el pago o su comprobante en las próximas 48 horas.\n\nLe solicitamos regularizar el pago o indicarnos de inmediato la fecha en que se realizará.`
+  }
+  const cuerpo = `Estimados ${x.cliente || 'señores'}:\n\n${centro}\n${factoring}\n${comprobante}\n\n${x.estado === 'Factoring' ? '' : pago + '\n\n'}Ante cualquier consulta quedamos atentos.\n\nSaludos cordiales,\n${empresa}${contacto ? '\n' + contacto : ''}`
+  return { asunto, cuerpo, dias, saldo, etapa }
+}
+
+// Clientes con facturas por cobrar que no tienen correo guardado en Clientes y
+// Proveedores: sin correo no hay cobranza automática. Se agrupa por nombre.
+const normNombre = s => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ')
+export const correoDeCliente = (clientes, nombre) => { const c = (clientes || []).find(k => k && normNombre(k.nombre) === normNombre(nombre)); return c ? String(c.correo || '').trim() : '' }
+export function clientesSinCorreo(cobros, clientes) {
+  const porNombre = new Map()
+  ;(cobros || []).forEach(c => {
+    const nombre = String((c.factura && c.factura.cliente) || '').trim()
+    if (!nombre || correoDeCliente(clientes, nombre)) return
+    const k = normNombre(nombre)
+    const prev = porNombre.get(k) || { cliente: nombre, facturas: 0, saldo: 0, vencidas: 0 }
+    prev.facturas++; prev.saldo += c.saldo || 0; if (c.dias < 0) prev.vencidas++
+    porNombre.set(k, prev)
+  })
+  return [...porNombre.values()].sort((a, b) => b.vencidas - a.vencidas || b.saldo - a.saldo)
 }
 
 // Resumen para la tarjeta del Dashboard y el correo diario.

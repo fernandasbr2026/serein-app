@@ -6,11 +6,11 @@
 //  - CobrosPorVencer: en Facturas: facturas que vencen en 15 días (o vencidas) con el aviso al
 //    cliente por correo (función aviso-cobro-cliente), WhatsApp o copiando el texto.
 // ============================================================
-import React, { useState } from 'react'
-import { AlertTriangle, Mail, MessageCircle, Copy, Send } from 'lucide-react'
+import React, { useEffect, useState } from 'react'
+import { AlertTriangle, Mail, MessageCircle, Copy, Send, Save } from 'lucide-react'
 import { SEREIN } from './theme-serein.js'
 import { supabase } from './supabase.js'
-import { resumenAlarmas, pagosProveedorPorVencer, ocsSinFacturaProveedor, cobrosPorVencer, textoAvisoCobro, VENTANA_DIAS } from './alarmas.js'
+import { resumenAlarmas, pagosProveedorPorVencer, ocsSinFacturaProveedor, cobrosPorVencer, textoAvisoCobro, VENTANA_DIAS, etapaCobranza, nombreEtapaCobranza, clientesSinCorreo, correoDeCliente, DIAS_BOLETIN } from './alarmas.js'
 
 const C = { naranja: SEREIN.orange, carbon: SEREIN.text, verde: SEREIN.green, rojo: SEREIN.red, gris: SEREIN.textFaint, azul: SEREIN.ink }
 const clp = n => '$' + Math.round(n || 0).toLocaleString('es-CL')
@@ -98,73 +98,137 @@ export function AlarmasPagosProveedor({ ocs = [] }) {
 }
 
 // ---------- Facturas ----------
-export function CobrosPorVencer({ lista = [], area, clientes = [], onAviso = () => {} }) {
+// Cobranza (2026-12-21): botón «Enviar cobranza» por factura y para todas las vencidas,
+// con el texto por etapa (fecha de pago, Boletín Comercial a los 15 días, comprobante si
+// ya pagó). Los clientes sin correo se listan aparte para cargarlo ahí mismo: con el
+// correo guardado, la función alertas-diarias manda la cobranza sola cada mañana.
+const emailOk = v => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(v || '').trim())
+const colorEtapa = e => e === 'boletin' ? C.rojo : e === 'segundo' ? '#B3261E' : e === 'vencida' ? '#D9600A' : C.naranja
+export function CobrosPorVencer({ lista = [], area, clientes = [], onAviso = () => {}, onGuardarCorreo = null }) {
   const cobros = cobrosPorVencer({ [area]: lista })
   const [abierto, setAbierto] = useState(true)
   const [msg, setMsg] = useState(null)
   const [enviando, setEnviando] = useState(null)
+  const [autos, setAutos] = useState([])
+  const [correosNuevos, setCorreosNuevos] = useState({})
+  const [guardando, setGuardando] = useState('')
+  // Envíos automáticos (y los hechos desde el ERP) quedan en cobranza_envios: se muestran como «Último aviso».
+  useEffect(() => {
+    let vivo = true
+    ;(async () => {
+      try {
+        const { data } = await supabase.from('cobranza_envios').select('numero,etapa,enviado_at,correo,via').eq('area', area).order('enviado_at', { ascending: false }).limit(600)
+        if (vivo && Array.isArray(data)) setAutos(data)
+      } catch (e) { /* sin tabla todavía: no pasa nada */ }
+    })()
+    return () => { vivo = false }
+  }, [area, lista.length])
   if (!cobros.length) return null
-  const clienteDe = x => (clientes || []).find(c => c && (c.nombre || '').trim().toLowerCase() === (x.cliente || '').trim().toLowerCase()) || null
-  const registrar = (x, via, para) => onAviso(x, { fecha: hoyISO(), via, para: para || '' })
-  const porCorreo = async x => {
-    const cli = clienteDe(x)
-    let para = (cli && cli.correo || '').trim()
-    if (!para) { para = (window.prompt(`No hay correo guardado para ${x.cliente || 'este cliente'} (Clientes y Proveedores). ¿A qué correo se manda el aviso?`) || '').trim(); if (!para) return }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(para)) { setMsg({ ok: false, txt: 'Ese correo no se ve válido: ' + para }); return }
+  const registrar = (x, via, para, etapa) => onAviso(x, { fecha: hoyISO(), via, para: para || '', etapa: etapa || '' })
+  const ultimoDe = c => {
+    const x = c.factura
+    const manual = c.avisado ? { fecha: c.avisado.fecha, via: c.avisado.via, para: c.avisado.para, etapa: c.avisado.etapa } : null
+    const auto = autos.find(a => String(a.numero) === String(x.numero))
+    const autoN = auto ? { fecha: String(auto.enviado_at || '').slice(0, 10), via: auto.via === 'auto' ? 'automático' : 'correo', para: auto.correo, etapa: auto.etapa } : null
+    if (manual && autoN) return manual.fecha >= autoN.fecha ? manual : autoN
+    return manual || autoN
+  }
+  const pedirCorreo = x => {
+    let para = correoDeCliente(clientes, x.cliente)
+    if (!para) { para = (window.prompt(`No hay correo guardado para ${x.cliente || 'este cliente'}. ¿A qué correo se manda la cobranza? (Para que salga sola cada mañana, cárgalo abajo en «Clientes sin correo».)`) || '').trim(); if (!para) return '' }
+    if (!emailOk(para)) { setMsg({ ok: false, txt: 'Ese correo no se ve válido: ' + para }); return '' }
+    return para
+  }
+  const mandar = async (x, para, { confirmar = true } = {}) => {
     const t = textoAvisoCobro(x)
-    if (!window.confirm(`Se enviará a ${para}:\n\n${t.asunto}\n\n${t.cuerpo}\n\n¿Enviar?`)) return
+    if (confirmar && !window.confirm(`Se enviará a ${para}:\n\n${t.asunto}\n\n${t.cuerpo}\n\n¿Enviar?`)) return false
+    const { data, error } = await supabase.functions.invoke('aviso-cobro-cliente', { body: { para, asunto: t.asunto, cuerpo: t.cuerpo, factura: x.numero, cliente: x.cliente, etapa: t.etapa, area, facturaId: x.id, saldo: t.saldo, dias: t.dias } })
+    if (error) throw error
+    if (!data || !data.ok) throw new Error((data && data.error) || 'No se pudo enviar.')
+    registrar(x, 'correo', para, t.etapa)
+    return true
+  }
+  const porCorreo = async x => {
+    const para = pedirCorreo(x); if (!para) return
     setEnviando(x.id); setMsg(null)
-    try {
-      const { data, error } = await supabase.functions.invoke('aviso-cobro-cliente', { body: { para, asunto: t.asunto, cuerpo: t.cuerpo, factura: x.numero, cliente: x.cliente } })
-      if (error) throw error
-      if (!data || !data.ok) throw new Error((data && data.error) || 'No se pudo enviar.')
-      registrar(x, 'correo', para)
-      setMsg({ ok: true, txt: `Aviso de la factura ${x.numero} enviado a ${para}.` })
-    } catch (e) { setMsg({ ok: false, txt: 'No se pudo enviar: ' + ((e && e.message) || String(e)) }) }
+    try { if (await mandar(x, para)) setMsg({ ok: true, txt: `Cobranza de la factura ${x.numero} enviada a ${para}.` }) }
+    catch (e) { setMsg({ ok: false, txt: 'No se pudo enviar: ' + ((e && e.message) || String(e)) }) }
+    setEnviando(null)
+  }
+  const vencidas = cobros.filter(c => c.dias < 0)
+  const hoy = hoyISO()
+  const paraTodas = vencidas.filter(c => correoDeCliente(clientes, c.factura.cliente) && !(ultimoDe(c) && ultimoDe(c).fecha === hoy))
+  const enviarTodas = async () => {
+    if (!paraTodas.length) { setMsg({ ok: false, txt: 'No hay facturas vencidas con correo del cliente pendientes de aviso hoy.' }); return }
+    const resumen = paraTodas.map(c => `· ${c.factura.numero} · ${c.factura.cliente} · ${clp(c.saldo)} · ${nombreEtapaCobranza(etapaCobranza(c.dias))}`).join('\n')
+    if (!window.confirm(`Se enviará la cobranza de ${paraTodas.length} factura(s) vencida(s), cada una al correo guardado del cliente:\n\n${resumen}\n\n¿Enviar todas?`)) return
+    setEnviando('todas'); setMsg(null)
+    let ok = 0; const errores = []
+    for (const c of paraTodas) {
+      try { await mandar(c.factura, correoDeCliente(clientes, c.factura.cliente), { confirmar: false }); ok++ } catch (e) { errores.push(c.factura.numero + ': ' + ((e && e.message) || String(e))) }
+    }
+    setMsg({ ok: errores.length === 0, txt: `${ok} cobranza(s) enviada(s).${errores.length ? ' Fallaron: ' + errores.join(' · ') : ''}` })
     setEnviando(null)
   }
   const porWhatsApp = x => {
-    const cli = clienteDe(x)
+    const cli = (clientes || []).find(c => c && (c.nombre || '').trim().toLowerCase() === (x.cliente || '').trim().toLowerCase()) || null
     let tel = (cli && cli.telefono || '').replace(/\D/g, '')
     if (!tel) { tel = (window.prompt(`No hay teléfono guardado para ${x.cliente || 'este cliente'}. ¿A qué número (con 56) se manda el WhatsApp?`) || '').replace(/\D/g, ''); if (!tel) return }
     if (tel.length === 9) tel = '56' + tel
     const t = textoAvisoCobro(x)
     window.open('https://wa.me/' + tel + '?text=' + encodeURIComponent(t.cuerpo), '_blank', 'noopener')
-    registrar(x, 'whatsapp', '+' + tel)
+    registrar(x, 'whatsapp', '+' + tel, t.etapa)
   }
   const copiar = async x => {
     const t = textoAvisoCobro(x)
-    try { await navigator.clipboard.writeText(t.asunto + '\n\n' + t.cuerpo); setMsg({ ok: true, txt: 'Texto copiado: pégalo en el correo o mensaje.' }); registrar(x, 'copiado', '') } catch (e) { window.prompt('Copia el texto:', t.cuerpo) }
+    try { await navigator.clipboard.writeText(t.asunto + '\n\n' + t.cuerpo); setMsg({ ok: true, txt: 'Texto copiado: pégalo en el correo o mensaje.' }); registrar(x, 'copiado', '', t.etapa) } catch (e) { window.prompt('Copia el texto:', t.cuerpo) }
   }
-  const vencidas = cobros.filter(c => c.dias < 0)
+  const sinCorreo = clientesSinCorreo(cobros, clientes)
+  const guardarCorreo = async nombre => {
+    const v = String(correosNuevos[nombre] || '').trim()
+    if (!emailOk(v)) { setMsg({ ok: false, txt: 'Escribe un correo válido para ' + nombre + '.' }); return }
+    if (!onGuardarCorreo) return
+    setGuardando(nombre)
+    try { await onGuardarCorreo(nombre, v); setMsg({ ok: true, txt: `Correo de ${nombre} guardado en Clientes y Proveedores. Desde mañana la cobranza le llega sola.` }); setCorreosNuevos(p => ({ ...p, [nombre]: '' })) }
+    catch (e) { setMsg({ ok: false, txt: 'No se pudo guardar: ' + ((e && e.message) || String(e)) }) }
+    setGuardando('')
+  }
   return (
     <div style={{ background: '#fff', border: '1px solid #DFE4EA', borderTop: '3px solid ' + (vencidas.length ? C.rojo : C.naranja), marginBottom: 16 }}>
       <div style={{ padding: '10px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, cursor: 'pointer' }} onClick={() => setAbierto(!abierto)}>
-        <span style={{ fontFamily: SEREIN.fontDisplay, fontWeight: 600, fontSize: 14, textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: 8, color: vencidas.length ? C.rojo : '#C2570B' }}><AlertTriangle size={16} /> Por cobrar en {VENTANA_DIAS} días ({cobros.length}) · {clp(cobros.reduce((a, c) => a + c.saldo, 0))}{vencidas.length ? ` · ${vencidas.length} vencida${vencidas.length === 1 ? '' : 's'}` : ''}</span>
+        <span style={{ fontFamily: SEREIN.fontDisplay, fontWeight: 600, fontSize: 14, textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: 8, color: vencidas.length ? C.rojo : '#C2570B' }}><AlertTriangle size={16} /> Cobranza · {vencidas.length} vencida{vencidas.length === 1 ? '' : 's'} · {cobros.length - vencidas.length} por vencer en {VENTANA_DIAS} días · {clp(cobros.reduce((a, c) => a + c.saldo, 0))}</span>
         <span style={{ fontSize: 12, color: C.gris }}>{abierto ? 'ocultar ▲' : 'mostrar ▼'}</span>
       </div>
       {abierto && (
         <div style={{ padding: '0 16px 12px' }}>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 8 }}>
+            <button type="button" onClick={enviarTodas} disabled={!!enviando || !vencidas.length} title="Manda la cobranza de cada factura vencida al correo guardado del cliente (una por factura)" style={btn({ background: C.rojo, color: '#fff', border: 'none', opacity: vencidas.length ? 1 : 0.5 })}><Send size={13} /> {enviando === 'todas' ? 'Enviando…' : `Enviar cobranza a todas las vencidas (${paraTodas.length})`}</button>
+            <span style={{ fontSize: 11.5, color: C.gris }}>Cada mañana el ERP manda sola la cobranza de las vencidas a los clientes con correo: primer aviso al vencer, segundo a los 8 días y aviso de Boletín Comercial a los {DIAS_BOLETIN}. Acá se puede adelantar.</span>
+          </div>
           {msg && <div style={{ fontSize: 12.5, color: msg.ok ? C.verde : C.rojo, fontWeight: 600, marginBottom: 6 }}>{msg.txt}</div>}
           <div style={{ overflowX: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
-              <thead><tr style={{ borderBottom: '1px solid #E4E8ED' }}>{['Factura', 'Cliente', 'OT / OC', 'Vence', 'Saldo', 'Último aviso', 'Avisar al cliente'].map(h => <th key={h} style={{ textAlign: 'left', padding: '5px 6px', fontSize: 10.5, color: C.gris, textTransform: 'uppercase', whiteSpace: 'nowrap' }}>{h}</th>)}</tr></thead>
+              <thead><tr style={{ borderBottom: '1px solid #E4E8ED' }}>{['Factura', 'Cliente', 'OT / OC', 'Vence', 'Saldo', 'Etapa', 'Último aviso', 'Cobranza'].map(h => <th key={h} style={{ textAlign: 'left', padding: '5px 6px', fontSize: 10.5, color: C.gris, textTransform: 'uppercase', whiteSpace: 'nowrap' }}>{h}</th>)}</tr></thead>
               <tbody>
                 {cobros.map(c => {
                   const x = c.factura
+                  const et = etapaCobranza(c.dias)
+                  const u = ultimoDe(c)
+                  const correo = correoDeCliente(clientes, x.cliente)
                   return (
                     <tr key={x.id} style={{ borderBottom: '1px solid #F2F4F7', background: c.dias < 0 ? '#FCEBEA' : 'transparent' }}>
                       <td style={{ padding: '6px', fontWeight: 600, whiteSpace: 'nowrap' }}>{x.numero}{c.factoring && <span title="Cedida a factoring" style={{ marginLeft: 6, fontSize: 10, background: '#FDECDD', color: '#C2570B', padding: '1px 5px', fontWeight: 700 }}>FACTORING</span>}</td>
-                      <td style={{ padding: '6px' }}>{x.cliente || '—'}</td>
+                      <td style={{ padding: '6px' }}>{x.cliente || '—'}<div style={{ fontSize: 11, color: correo ? C.gris : C.rojo }}>{correo || 'sin correo'}</div></td>
                       <td style={{ padding: '6px', color: C.gris, whiteSpace: 'nowrap' }}>{[x.ot, x.oc ? 'OC ' + x.oc : ''].filter(Boolean).join(' · ') || '—'}</td>
                       <td style={{ padding: '6px', color: colorDias(c.dias), fontWeight: 600, whiteSpace: 'nowrap' }}>{fechaCL(x.vencimiento)}<div style={{ fontSize: 11, fontWeight: 500 }}>{textoDias(c.dias)}</div></td>
                       <td style={{ padding: '6px', fontWeight: 600, whiteSpace: 'nowrap' }}>{clp(c.saldo)}</td>
-                      <td style={{ padding: '6px', color: C.gris, fontSize: 11.5, whiteSpace: 'nowrap' }}>{c.avisado ? `${fechaCL(c.avisado.fecha)} · ${c.avisado.via}${c.avisado.para ? ' · ' + c.avisado.para : ''}` : '—'}</td>
+                      <td style={{ padding: '6px', whiteSpace: 'nowrap' }}><span style={{ fontSize: 10.5, fontWeight: 700, color: '#fff', background: colorEtapa(et), padding: '2px 7px' }}>{nombreEtapaCobranza(et)}</span></td>
+                      <td style={{ padding: '6px', color: C.gris, fontSize: 11.5, whiteSpace: 'nowrap' }}>{u ? `${fechaCL(u.fecha)} · ${u.via}${u.etapa ? ' · ' + nombreEtapaCobranza(u.etapa) : ''}${u.para ? ' · ' + u.para : ''}` : '—'}</td>
                       <td style={{ padding: '6px', whiteSpace: 'nowrap' }}>
                         <div style={{ display: 'flex', gap: 5 }}>
-                          <button type="button" onClick={() => porCorreo(x)} disabled={enviando === x.id} title="Enviar el aviso por correo desde el ERP" style={btn({ background: C.azul, color: '#fff', border: 'none' })}><Mail size={12} /> {enviando === x.id ? 'Enviando…' : 'Correo'}</button>
-                          <button type="button" onClick={() => porWhatsApp(x)} title="Abrir WhatsApp con el texto listo" style={btn({ color: '#128C7E', borderColor: '#128C7E' })}><MessageCircle size={12} /> WhatsApp</button>
-                          <button type="button" onClick={() => copiar(x)} title="Copiar el texto del aviso" style={btn()}><Copy size={12} /></button>
+                          <button type="button" onClick={() => porCorreo(x)} disabled={!!enviando} title="Enviar la cobranza por correo desde el ERP (pide fecha de pago, avisa del Boletín Comercial a los 15 días y pide el comprobante si ya pagó)" style={btn({ background: C.azul, color: '#fff', border: 'none' })}><Mail size={12} /> {enviando === x.id ? 'Enviando…' : 'Enviar cobranza'}</button>
+                          <button type="button" onClick={() => porWhatsApp(x)} title="Abrir WhatsApp con el texto listo" style={btn({ color: '#128C7E', borderColor: '#128C7E' })}><MessageCircle size={12} /></button>
+                          <button type="button" onClick={() => copiar(x)} title="Copiar el texto de la cobranza" style={btn()}><Copy size={12} /></button>
                         </div>
                       </td>
                     </tr>
@@ -173,7 +237,25 @@ export function CobrosPorVencer({ lista = [], area, clientes = [], onAviso = () 
               </tbody>
             </table>
           </div>
-          <div style={{ fontSize: 11, color: C.gris, marginTop: 6 }}>El correo sale desde el remitente del ERP con copia a administración y queda anotado en «Último aviso». El correo y teléfono del cliente se toman de Clientes y Proveedores; si faltan, se piden al momento.</div>
+          {sinCorreo.length > 0 && (
+            <div style={{ marginTop: 12, border: '1px solid #F7C89E', background: '#FFF7F0', padding: '10px 12px' }}>
+              <div style={{ fontWeight: 700, color: '#C2570B', fontSize: 13, marginBottom: 4 }}>Clientes sin correo ({sinCorreo.length}): la cobranza automática no les llega</div>
+              <div style={{ fontSize: 11.5, color: C.gris, marginBottom: 8 }}>Escribe el correo de cobranza de cada cliente y guárdalo: queda en Clientes y Proveedores y desde la mañana siguiente recibe los avisos solo.</div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: 8 }}>
+                {sinCorreo.map(k => (
+                  <div key={k.cliente} style={{ display: 'flex', gap: 6, alignItems: 'center', background: '#fff', border: '1px solid #EADBCB', padding: '6px 8px' }}>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontWeight: 600, fontSize: 12.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{k.cliente}</div>
+                      <div style={{ fontSize: 11, color: k.vencidas ? C.rojo : C.gris }}>{k.facturas} factura{k.facturas === 1 ? '' : 's'} · {k.vencidas} vencida{k.vencidas === 1 ? '' : 's'} · {clp(k.saldo)}</div>
+                    </div>
+                    <input value={correosNuevos[k.cliente] || ''} onChange={e => setCorreosNuevos(p => ({ ...p, [k.cliente]: e.target.value }))} onKeyDown={e => { if (e.key === 'Enter') guardarCorreo(k.cliente) }} placeholder="correo@cliente.cl" style={{ width: 160, padding: '5px 7px', border: '1px solid #DFE4EA', fontSize: 12 }} />
+                    <button type="button" onClick={() => guardarCorreo(k.cliente)} disabled={guardando === k.cliente || !onGuardarCorreo} title="Guardar en Clientes y Proveedores" style={btn({ background: C.verde, color: '#fff', border: 'none' })}><Save size={12} /> {guardando === k.cliente ? '…' : 'Guardar'}</button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+          <div style={{ fontSize: 11, color: C.gris, marginTop: 6 }}>El correo sale desde el remitente del ERP con copia a administración; las respuestas y los comprobantes de pago llegan a esa casilla. Queda anotado en «Último aviso».</div>
         </div>
       )}
     </div>

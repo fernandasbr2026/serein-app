@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { ocsSinFacturaProveedor, pagosProveedorPorVencer, cobrosPorVencer, textoAvisoCobro, resumenAlarmas, formaPagoOC, textoCondicionOC, vencimientoOC, saldoCobroDe } from './alarmas.js'
+import { ocsSinFacturaProveedor, pagosProveedorPorVencer, cobrosPorVencer, textoAvisoCobro, resumenAlarmas, etapaCobranza, clientesSinCorreo, correoDeCliente, formaPagoOC, textoCondicionOC, vencimientoOC, saldoCobroDe } from './alarmas.js'
 
 const HOY = '2026-12-17'
 const ocs = [
@@ -46,12 +46,26 @@ test('cobros por vencer: saldo pendiente, ventana de 15 días, factoring incluid
   assert.equal(saldoCobroDe(facturas.Istria[4]), 0)
 })
 
-test('texto del aviso al cliente', () => {
+test('texto de la cobranza por etapa', () => {
   const t = textoAvisoCobro(facturas.Istria[0], { hoy: HOY })
-  assert.match(t.asunto, /Factura N° 1001 por vencer/)
-  assert.match(t.cuerpo, /vence el 20\/12\/2026 \(en 3 días\)/); assert.match(t.cuerpo, /\$1\.190\.000/); assert.match(t.cuerpo, /OC 4500/)
+  assert.equal(t.etapa, 'por_vencer'); assert.match(t.asunto, /Factura N° 1001 vence el 20\/12\/2026/)
+  assert.match(t.cuerpo, /vence el 20\/12\/2026 \(en 3 días\)/); assert.match(t.cuerpo, /\$1\.190\.000/); assert.match(t.cuerpo, /OC 4500/); assert.match(t.cuerpo, /comprobante de pago/)
   const v = textoAvisoCobro(facturas.Istria[1], { hoy: HOY })
-  assert.match(v.asunto, /vencida/); assert.match(v.cuerpo, /hace 16 días/); assert.match(v.cuerpo, /cedida a factoring/)
+  assert.equal(v.etapa, 'boletin'); assert.match(v.asunto, /Boletín Comercial/); assert.match(v.cuerpo, /16 días de atraso/); assert.match(v.cuerpo, /cedida a factoring/)
+  assert.ok(!/Datos para transferencia/.test(v.cuerpo), 'factoring: sin datos de pago de Serein')
+  const base = { ...facturas.Istria[1], estado: 'Emitida', vencimiento: '2026-12-14' } // 3 días de atraso
+  const p1 = textoAvisoCobro(base, { hoy: HOY })
+  assert.equal(p1.etapa, 'vencida'); assert.match(p1.asunto, /solicitud de fecha de pago/); assert.match(p1.cuerpo, /fecha en que se realizará el pago/); assert.match(p1.cuerpo, /15 días desde el vencimiento, la factura será informada en el Boletín Comercial/); assert.match(p1.cuerpo, /Datos para transferencia/)
+  const p2 = textoAvisoCobro({ ...base, vencimiento: '2026-12-07' }, { hoy: HOY }) // 10 días
+  assert.equal(p2.etapa, 'segundo'); assert.match(p2.asunto, /Segundo aviso/); assert.match(p2.cuerpo, /Quedan 5 días/)
+  assert.equal(etapaCobranza(-15), 'boletin'); assert.equal(etapaCobranza(-8), 'segundo'); assert.equal(etapaCobranza(-1), 'vencida'); assert.equal(etapaCobranza(0), 'por_vencer')
+})
+
+test('clientes sin correo', () => {
+  const cobros = cobrosPorVencer(facturas, { hoy: HOY })
+  const sin = clientesSinCorreo(cobros, [{ nombre: facturas.Istria[0].cliente, correo: 'pagos@cliente.cl' }])
+  assert.ok(sin.every(k => k.cliente !== facturas.Istria[0].cliente))
+  assert.equal(correoDeCliente([{ nombre: ' ACME  SPA ', correo: 'a@b.cl' }], 'acme spa'), 'a@b.cl')
 })
 
 test('resumen', () => {
