@@ -80,6 +80,22 @@ export function protocolosSospechosos(local, base) {
   if (!Array.isArray(local) || local.length === 0) return true
   return base.length - local.length >= 3
 }
+// Listas de registros con id anidadas dentro de un ítem (protocolos y fotos de una OT, partidas, despachos,
+// abonos de una factura, facturas de una OC…). Hasta el 2026-12-22 la fusión de tres lados llegaba solo
+// hasta el ítem: si esta sesión tocaba la lista (p. ej. «+ Generar PGP» partiendo de una copia de la OT
+// con minutos de atraso), subía SU lista completa y los registros que otra persona había agregado a esa
+// misma lista desaparecían, con el mismo conteo (uno entra, uno sale): ni el freno de la base ni el
+// historial lo ven. Ahora la lista también se fusiona registro por registro: lo que otra sesión agregó se
+// conserva, lo que esta sesión agregó o editó se conserva, y solo se quita lo que esta sesión quitó.
+const esListaConId = a => Array.isArray(a) && a.length > 0 && a.every(x => x && typeof x === 'object' && x.id != null)
+function fusionarCampoLista3(b, l, n) {
+  if (!Array.isArray(b) || !Array.isArray(l) || !Array.isArray(n)) return null
+  if (!(esListaConId(b) || esListaConId(l) || esListaConId(n))) return null
+  if ([...b, ...l, ...n].some(x => !(x && typeof x === 'object' && x.id != null))) return null
+  const no = () => false
+  return fusionarArr3(b, l, n, no, no, no)
+}
+
 export function fusionarOts3(baseStr, localStr, nubeStr) {
   try {
     const base = JSON.parse(baseStr), local = JSON.parse(localStr), nube = JSON.parse(nubeStr)
@@ -106,7 +122,8 @@ export function fusionarOts3(baseStr, localStr, nubeStr) {
         // Lo mismo si los protocolos llegan vaciados o con 3 o más menos de golpe: en el ERP se borran de a
         // uno, perderlos todos juntos solo pasa con una pantalla atrasada. (La base tiene la misma regla.)
         if (k === 'protocolos' && protocolosSospechosos(l[k], b[k])) return
-        r[k] = l[k]
+        const anidada = fusionarCampoLista3(b[k], l[k], n[k])
+        r[k] = anidada || l[k]
       })
       return r
     })
@@ -297,7 +314,10 @@ function fusionarArr3(b, l, n, tieneLapida, enOtraParteNube, enOtraParteLocal) {
     if (sx === s(bb)) { out.push(nn); return }
     const r = { ...nn }
     new Set([...Object.keys(x), ...Object.keys(bb)]).forEach(k => {
-      if (s(x[k]) !== s(bb[k])) { if (k in x) r[k] = x[k]; else delete r[k] }
+      if (s(x[k]) === s(bb[k])) return
+      if (!(k in x)) { delete r[k]; return }
+      const anidada = fusionarCampoLista3(bb[k], x[k], nn[k])
+      r[k] = anidada || x[k]
     })
     out.push(r)
   })
