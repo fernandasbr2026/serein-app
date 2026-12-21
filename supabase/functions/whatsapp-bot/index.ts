@@ -36,7 +36,9 @@ const ZONA = "America/Santiago";
 const env = (k: string) => (Deno.env.get(k) || "").trim();
 const sbUrl = () => env("SUPABASE_URL");
 const sbKey = () => env("SERVICE_ROLE_KEY") || env("SUPABASE_SERVICE_ROLE_KEY");
-const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
+// CORS: el ERP (app.sereinspa.com) llama a esta funcion desde el navegador; sin estas cabeceras Chrome bloquea la respuesta.
+const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type" };
+const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { ...CORS, "content-type": "application/json" } });
 
 // ---------- Supabase (REST con service_role) ----------
 const H = () => ({ apikey: sbKey(), Authorization: "Bearer " + sbKey(), "content-type": "application/json" });
@@ -435,6 +437,7 @@ async function accionEquipo(req: Request, body: Record<string, unknown>) {
 
 // ---------- Entrada ----------
 Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   const url = new URL(req.url);
   if (req.method === "GET") {
     if (url.searchParams.get("hub.mode") === "subscribe" && url.searchParams.get("hub.verify_token") === env("WSP_VERIFY_TOKEN") && env("WSP_VERIFY_TOKEN")) {
