@@ -1040,6 +1040,7 @@ export default function Dashboard({ perfil, email, onLogout }) {
             const cambios = {}
             if (d.correo) cambios.correo = String(d.correo).trim()
             if (d.telefono) cambios.telefono = String(d.telefono).trim()
+            if (d.contacto) cambios.contacto = String(d.contacto).trim()
             if (!Object.keys(cambios).length) return
             setContactos(prev => {
               const lista = prev.clientes || []

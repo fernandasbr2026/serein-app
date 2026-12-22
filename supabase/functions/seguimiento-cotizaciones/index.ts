@@ -82,18 +82,22 @@ async function registrar(fila: Record<string, unknown>) {
 }
 
 // ---------- Textos ----------
-const firmaDe = (c: any) => { const v = String(c.vendedor || "").trim(); return v && v !== "Venta general" ? v : "el equipo comercial"; };
+// Firma: el vendedor de la cotización; si es «Venta general» firma la empresa.
+const firmaDe = (c: any) => { const v = String(c.vendedor || "").trim(); return v && v !== "Venta general" ? v : "SEREIN GROUP"; };
+// Nombre: la persona que pidió la cotización (campo «Atención»); si no hay, el nombre de la empresa (decisión de Fernanda, 2026-12-22).
 const nombreDe = (c: any) => String(c.atencion || "").trim() || String(c.cliente || "").trim() || "cliente";
 const servicioDe = (c: any) => { const it = Array.isArray(c.items) && c.items[0] ? c.items[0] : {}; const d = String(it.detalle || "").replace(/\s+/g, " ").trim(); return d ? d.slice(0, 70).toLowerCase() : "el servicio solicitado"; };
 function textoCorreo(c: any) {
   const asunto = `SEREIN Group · Cotización N° ${c.folio}: ¿pudo revisarla?`;
-  const cuerpo = `Estimado/a ${nombreDe(c)}:\n\nHace unos días le enviamos la cotización N° ${c.folio} por ${servicioDe(c)} (${fechaCL(c.fecha)}). Quisiéramos saber si pudo revisarla y si tiene alguna consulta, o si necesita que ajustemos algo del alcance, el plazo o las condiciones.\n\nQuedamos atentos a sus comentarios.\n\nSaludos cordiales,\n${firmaDe(c) === "el equipo comercial" ? "Equipo comercial" : firmaDe(c)} · SEREIN Group`;
+  // Texto redactado por Fernanda (2026-12-22).
+  const cuerpo = `Estimado/a ${nombreDe(c)}:\n\nJunto con saludar y esperando que se encuentre muy bien, quisiera realizar seguimiento a la cotización N° ${c.folio}, enviada el ${fechaCL(c.fecha)}, correspondiente a ${servicioDe(c)}.\n\nAgradeceríamos conocer el estado de evaluación de nuestra propuesta y saber si existe algún aspecto técnico o comercial que podamos revisar para ajustarnos a los requerimientos de su proyecto.\n\nQuedamos a disposición para resolver cualquier consulta y evaluar alternativas que nos permitan avanzar en conjunto.\n\nSaludos cordiales,\n\n${firmaDe(c)}\nSEREIN GROUP\nwww.sereingroup.cl`;
   return { asunto, cuerpo };
 }
 function textoCierre(c: any) {
-  const texto = `Hola ${nombreDe(c)}, le escribe ${firmaDe(c)} de SEREIN Group. El ${fechaCL(c.fecha)} le enviamos la cotización N° ${c.folio} por ${servicioDe(c)}.\n\nPara cerrar nuestro registro, le agradeceríamos indicarnos cómo avanzó, sea cual sea la respuesta. ¡Gracias por su tiempo!`;
+  // Texto redactado por Fernanda (2026-12-22); los tres botones van debajo.
+  const texto = `Estimado/a ${nombreDe(c)}, muy buenos días.\n\nLe saluda ${firmaDe(c)} de SEREIN GROUP.\n\nQuisiera consultar por el estado de evaluación de nuestra cotización N° ${c.folio}, correspondiente a ${servicioDe(c)}.\n\nEn caso de requerir algún ajuste técnico o comercial, estamos disponibles para revisar nuestra propuesta.\n\nAgradecemos su tiempo y quedamos atentos a sus comentarios.`;
   const asunto = `SEREIN Group · Cotización N° ${c.folio}: ¿cómo avanzó?`;
-  const cuerpoCorreo = texto + `\n\nBasta con responder este correo con una de estas tres opciones: «${BOTONES[0]}», «${BOTONES[1]}» o «${BOTONES[2]}».\n\nSaludos cordiales,\n${firmaDe(c) === "el equipo comercial" ? "Equipo comercial" : firmaDe(c)} · SEREIN Group`;
+  const cuerpoCorreo = texto + `\n\nBasta con responder este correo con una de estas tres opciones: «${BOTONES[0]}», «${BOTONES[1]}» o «${BOTONES[2]}».\n\nSaludos cordiales,\n\n${firmaDe(c)}\nSEREIN GROUP\nwww.sereingroup.cl`;
   return { texto, asunto, cuerpoCorreo };
 }
 
@@ -135,7 +139,8 @@ async function mandarWhatsApp(tel: string, c: any): Promise<{ id: string | null;
   const plantilla = env("WSP_PLANTILLA_SEGUIMIENTO");
   if (!plantilla) return null;
   const limpio = (s: string) => s.replace(/[\n\t]+/g, " ").replace(/ {2,}/g, " ").trim();
-  const id = await wspPost({ messaging_product: "whatsapp", to: tel, type: "template", template: { name: plantilla, language: { code: env("WSP_PLANTILLA_IDIOMA") || "es" }, components: [{ type: "body", parameters: [nombreDe(c), firmaDe(c), fechaCL(c.fecha), String(c.folio), servicioDe(c)].map((x) => ({ type: "text", text: limpio(String(x)).slice(0, 120) })) }] } });
+  const id = await wspPost({ messaging_product: "whatsapp", to: tel, type: "template", template: { name: plantilla, language: { code: env("WSP_PLANTILLA_IDIOMA") || "es" }, components: [{ type: "body", // Plantilla de Meta con 4 variables: {{1}} nombre, {{2}} vendedor, {{3}} folio, {{4}} servicio.
+  parameters: [nombreDe(c), firmaDe(c), String(c.folio), servicioDe(c)].map((x) => ({ type: "text", text: limpio(String(x)).slice(0, 120) })) }] } });
   return { id, como: "plantilla" };
 }
 

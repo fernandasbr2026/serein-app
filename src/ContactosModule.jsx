@@ -39,6 +39,7 @@ const COLS_CLIENTES = [
   { key: 'direccion', label: 'Dirección', width: 180 },
   { key: 'comuna', label: 'Comuna', width: 120 },
   // Correo y WhatsApp: los usan la cobranza automática y el seguimiento de cotizaciones (se llenan solos al cotizar).
+  { key: 'contacto', label: 'Persona de contacto', width: 150 },
   { key: 'correo', label: 'Correo', width: 170 },
   { key: 'telefono', label: 'WhatsApp / Teléfono', width: 130 },
   { key: 'vendedor', label: 'Vendedor', width: 100 },
