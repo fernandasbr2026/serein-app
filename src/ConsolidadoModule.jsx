@@ -1,4 +1,5 @@
 import { useMemo, useState, useEffect } from 'react'
+import { esNotaCreditoLibro, signoLibro, esFichaNC, foliosNCAplicados, netoVentaDe, netoVentaLista } from './notasCredito.js'
 import { calcularResumenFin } from './FinanzasModule.jsx'
 import { totales as totalesCot } from './CotizacionesModule.jsx'
 import { ocTotal } from './OrdenesCompraModule.jsx'
@@ -139,8 +140,8 @@ function useDatos({ cc, facturas, ots, proyectos, cotizaciones, clientes, params
       { et: 'Cotizaciones', n: cots.length, monto: cots.reduce((a, c) => a + montoCot(c), 0) },
       { et: 'Aprobadas', n: cotAprob.length, monto: cotAprob.reduce((a, c) => a + montoCot(c), 0) },
       { et: 'OT', n: L.length, monto: L.reduce((a, o) => a + meOT(o), 0) },
-      { et: 'Facturas', n: facs.length, monto: facs.reduce((a, f) => a + num(f.neto), 0) },
-      { et: 'Cobros', n: facs.filter(f => f.estado === 'Pagado').length, monto: facs.filter(f => f.estado === 'Pagado').reduce((a, f) => a + num(f.neto), 0) }
+      { et: 'Facturas', n: facs.filter(f => !esFichaNC(f)).length, monto: netoVentaLista(facs) },
+      { et: 'Cobros', n: facs.filter(f => f.estado === 'Pagado' && !esFichaNC(f)).length, monto: (() => { const ap = foliosNCAplicados(facs); return facs.filter(f => f.estado === 'Pagado').reduce((a, f) => a + netoVentaDe(f, ap), 0) })() }
     ]
 
     // Clientes
@@ -542,7 +543,7 @@ export default function ConsolidadoModule(props) {
       const keyV = r => String(r.document_number || '')
       const vistosV = new Set(dbV.map(keyV))
       const ventas = [...dbV, ...lv.filter(r => !vistosV.has(keyV(r)))]
-      const sgn = r => (String(r.document_type || '').trim() === '61' ? -1 : 1)
+      const sgn = signoLibro
       let vNeta = 0, vBruta = 0, ivaDeb = 0
       for (const r of ventas) { if (r.oculto) continue; const g = sgn(r); vNeta += g * num(r.neto); vBruta += g * (num(r.total) || (num(r.neto) + num(r.iva))); ivaDeb += g * num(r.iva) }
       let cNeto = 0, cTotal = 0, ivaCred = 0

@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react'
+import { esFichaNC, foliosNCAplicados, netoVentaDe, brutoVentaDe, aplicarNCEnLista } from './notasCredito.js'
 import { num } from './numeros.js'
 import { Plus, Trash2, Receipt, Upload, Search, FileText } from 'lucide-react'
 import * as XLSX from 'xlsx'
@@ -245,6 +246,7 @@ export default function FacturasModule({ area, facturas, setFacturas, params = {
   const dlId = 'dl-cli-' + norm(area).replace(/\s/g, '')
   const dlOtId = 'dl-ot-' + norm(area).replace(/\s/g, '')
   const dlPlazoId = 'dl-plazo-' + norm(area).replace(/\s/g, '')
+  const dlFolioId = 'dl-folio-' + norm(area).replace(/\s/g, '')
   const otNumProy = p => String(p.ot || '').trim()
   const otNumOT = o => String(o.numero || o.ot || o.n || o.id || '').trim()
   const otsActivas = [
@@ -265,7 +267,7 @@ export default function FacturasModule({ area, facturas, setFacturas, params = {
   }
   const [creando, setCreando] = useState(false)
   // `plazo` es solo del formulario (días de pago): no se guarda en la factura, queda como vencimiento
-  const nueva = () => ({ numero: '', cliente: '', ot: '', oc: '', cc: '', proyecto: '', nv: '', fecha_emision: '', plazo: String(PLAZO_POR_DEFECTO), vencimiento: '', neto: '', monto: '', iva: 'afecta', estado: 'Pendiente', fecha_pago: '', banco: '', medioPago: '', numeroCheque: '', comentarios: '', vendedor: 'General' })
+  const nueva = () => ({ numero: '', cliente: '', ot: '', oc: '', cc: '', proyecto: '', nv: '', fecha_emision: '', plazo: String(PLAZO_POR_DEFECTO), vencimiento: '', neto: '', monto: '', iva: 'afecta', estado: 'Pendiente', fecha_pago: '', banco: '', medioPago: '', numeroCheque: '', comentarios: '', vendedor: 'General', tipoDoc: '33', anulaFolio: '' })
   const comisionDe = x => x.vendedor === 'Mario' ? Math.round((x.neto || x.monto || 0) * (comisionPct / 100)) : 0
   const [f, setF] = useState(nueva())
   // PDF de la factura de venta pendiente de subir a Drive: se guarda al leerla
@@ -388,9 +390,12 @@ export default function FacturasModule({ area, facturas, setFacturas, params = {
         ...nueva(),
         numero: d.folio != null ? String(d.folio) : '',
         fecha_emision: /^\d{4}-\d{2}-\d{2}$/.test(String(d.fecha || '')) ? d.fecha : '',
-        neto: d.neto != null ? String(Math.round(d.neto)) : '',
+        neto: d.neto != null ? String(Math.abs(Math.round(d.neto))) : '',
         iva: (d.iva === 0 || d.iva == null) && d.total != null && d.neto != null && Math.round(d.total) === Math.round(d.neto) ? 'exenta' : 'afecta',
         oc: d.ordenCompra || '',
+        // Si el PDF es una nota de crédito, se carga como tal (antes entraba como factura positiva)
+        tipoDoc: /nota.*cr[eé]dito/i.test(String(d.tipoDocumento || '')) ? '61' : '33',
+        anulaFolio: /nota.*cr[eé]dito/i.test(String(d.tipoDocumento || '')) && d.folioReferencia != null ? String(d.folioReferencia) : '',
       }
       // La factura trae la fecha de emisión: el vencimiento sale de ahí con el plazo por defecto (se puede cambiar en el formulario)
       setF({ ...leida, vencimiento: vencimientoPorPlazo(leida.fecha_emision, leida.plazo) })
@@ -413,12 +418,18 @@ export default function FacturasModule({ area, facturas, setFacturas, params = {
       window.alert('La factura quedó agregada, pero no se pudo subir el PDF a Drive: ' + ((err && err.message) || String(err)))
     }
   }
+  // Factura o nota de crédito (2026-12-22). Antes el alta rechazaba montos negativos, así que una NC
+  // solo se podía cargar como una factura positiva y el sistema la sumaba como ingreso.
   function agregar() {
-    const nt = num(f.neto)
+    const esNCForm = f.tipoDoc === '61'
+    const nt = Math.abs(num(f.neto))
     if (!f.numero || nt <= 0) return
-    if (lista.some(x => claveFacturaDup(x) === claveFacturaDup(f))) { window.alert('Ya existe una factura con ese N°, cliente y tipo en ' + area + '. No se agrego (duplicado).'); return }
+    if (lista.some(x => claveFacturaDup(x) === claveFacturaDup(f) && esFichaNC(x) === esNCForm)) { window.alert('Ya existe ' + (esNCForm ? 'una nota de crédito' : 'una factura') + ' con ese N°, cliente y tipo en ' + area + '. No se agrego (duplicado).'); return }
     const { plazo: _plazoDelFormulario, ...datos } = f
-    setLista([{ id: 'f' + Date.now(), ...datos, neto: nt, monto: f.iva === 'exenta' ? nt : brutoDe(nt) }, ...lista])
+    const neto = esNCForm ? -nt : nt
+    const ficha = { id: 'f' + Date.now(), ...datos, neto, monto: f.iva === 'exenta' ? neto : brutoDe(neto), tipoDoc: esNCForm ? '61' : '33', notaCredito: esNCForm, anulaFolio: esNCForm ? String(f.anulaFolio || '').trim() : '', estado: esNCForm ? 'Pagado' : datos.estado }
+    // La NC queda anotada en la factura que rebaja (ncAplicadas): el saldo de esa factura baja solo
+    setLista([ficha, ...(esNCForm ? aplicarNCEnLista(lista, ficha) : lista)])
     if (facturaPdf) subirFacturaADrive(f, facturaPdf)
     setF(nueva()); setCreando(false); setFacturaPdf(null)
   }
@@ -426,8 +437,8 @@ export default function FacturasModule({ area, facturas, setFacturas, params = {
   // monto depende también de si la factura es exenta (x.iva), por eso se
   // busca la fila actual en vez de armar un objeto con solo el neto.
   const setNeto = (id, valor) => {
-    const nt = num(valor)
     const x = lista.find(r => r.id === id)
+    const nt = x && esFichaNC(x) ? -Math.abs(num(valor)) : num(valor)
     guardarCambiosFactura(id, { neto: nt, monto: montoFacturaDe({ ...(x || {}), neto: nt }) })
   }
   // Registrar/borrar un abono: trae lo más fresco de la nube antes de
@@ -435,6 +446,8 @@ export default function FacturasModule({ area, facturas, setFacturas, params = {
   // es dinero real — no queremos partir de una copia vieja de la factura
   // si alguien más la editó mientras tanto.
   const [expandido, setExpandido] = useState(null)
+  // Cambiar la factura a la que rebaja una nota de crédito ya cargada: se saca de la anterior y se anota en la nueva
+  const vincularNC = (x, folio) => { const nc = { ...x, anulaFolio: String(folio || '').trim() }; setLista(aplicarNCEnLista(lista, nc).map(y => y.id === x.id ? nc : y)) }
   const agregarAbono = async (id, abono) => {
     try { await pullState() } catch (e) {}
     let fresco = null
@@ -585,7 +598,7 @@ export default function FacturasModule({ area, facturas, setFacturas, params = {
       ot: x.ot,
       oc: x.oc,
       nv: x.nv,
-      ventaNeta: parseInt(String(x.neto).replace(/\D/g, ''), 10) || 0,
+      ventaNeta: enteroDe(x.neto),
       iva: ivaFacturaDe(x),
       total: montoFacturaDe(x),
       fechaVencimiento: x.vencimiento,
@@ -599,14 +612,17 @@ export default function FacturasModule({ area, facturas, setFacturas, params = {
   }
   // El N° de factura va aparte, como primera columna fija junto a la casilla (ver FIJA_TD): por eso no está en esta lista.
   const headers = ['Cliente', 'OT', 'OC', 'Centro de costo', ...(esIstria ? ['Proyecto'] : []), 'NV', 'Emisión', 'Plazo (días)', 'Vencimiento', 'Neto', 'IVA', 'Total', `PPM ${ppmPct}%`, 'Estado', 'Medio de pago', 'Abonos', 'Saldo pendiente', 'Fecha pago', 'Banco depósito', 'Comentarios', 'Vendedor', 'Comisión', '']
-  const totalMonto = mostradas.reduce((a, x) => a + montoFacturaDe(x), 0)
+  // Notas de crédito: rebajan a su factura una sola vez (ver notasCredito.js)
+  const apNC = foliosNCAplicados(lista)
+  const nNC = mostradas.filter(esFichaNC).length
+  const totalMonto = mostradas.reduce((a, x) => a + brutoVentaDe(x, apNC, montoFacturaDe), 0)
   const saldoPendienteTotal = mostradas.reduce((a, x) => a + saldoPendienteDe(x).bruto, 0)
   const cobrado = totalMonto - saldoPendienteTotal
   const totalComision = mostradas.reduce((a, x) => a + comisionDe(x), 0)
-  const totalNeto = mostradas.reduce((a, x) => a + (x.neto || 0), 0)
+  const totalNeto = mostradas.reduce((a, x) => a + netoVentaDe(x, apNC), 0)
   const totalPPM = Math.round(totalNeto * (ppmPct / 100))
   const totalPerdFact = mostradas.reduce((a, x) => a + perdidaFactoringFactura(x, params), 0)
-  const ventasMario = mostradas.filter(x => x.vendedor === 'Mario').reduce((a, x) => a + (x.neto || 0), 0)
+  const ventasMario = mostradas.filter(x => x.vendedor === 'Mario').reduce((a, x) => a + netoVentaDe(x, apNC), 0)
   // Istria: total vendido (neto) por proyecto/NV etiquetado (ej. Equipex)
   const ventasPorProyecto = esIstria ? Object.entries(mostradas.reduce((acc, x) => { const p = (x.proyecto || '').trim(); if (p) acc[p] = (acc[p] || 0) + (x.neto || 0); return acc }, {})).sort((a, b) => b[1] - a[1]) : []
 
@@ -618,7 +634,7 @@ export default function FacturasModule({ area, facturas, setFacturas, params = {
         <div style={{ padding: '12px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, borderBottom: '1px solid #DFE4EA' }}>
           <span style={{ fontFamily: SEREIN.fontDisplay, fontWeight: 600, fontSize: 14, textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: 6 }}><Receipt size={15} /> Facturas · {area}</span>
           <div style={{ display: 'flex', gap: 10, alignItems: 'center', fontSize: 12, color: C.gris, flexWrap: 'wrap' }}>
-            <span>{hayFiltro ? `${mostradas.length} de ${lista.length}` : lista.length} facturas</span>
+            <span>{hayFiltro ? `${mostradas.length} de ${lista.length}` : lista.length - nNC} facturas{nNC > 0 && <span style={{ color: C.rojo }}> · {nNC} nota{nNC === 1 ? '' : 's'} de crédito</span>}</span>
             <span>Total: <b style={{ color: C.carbon }}>{clp(totalMonto)}</b></span>
             <span>Cobrado: <b style={{ color: C.verde }}>{clp(cobrado)}</b></span>
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>Comisión Mario
@@ -723,7 +739,9 @@ export default function FacturasModule({ area, facturas, setFacturas, params = {
               </div>
             )}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px,1fr))', gap: 8 }}>
-              <input style={inp} placeholder="N° factura *" value={f.numero} onChange={e => setF({ ...f, numero: e.target.value })} />
+              <select style={{ ...inp, background: f.tipoDoc === '61' ? '#FCEBEA' : '#fff', color: f.tipoDoc === '61' ? C.rojo : C.carbon, fontWeight: 600 }} value={f.tipoDoc || '33'} onChange={e => setF({ ...f, tipoDoc: e.target.value })} title="Tipo de documento"><option value="33">Factura</option><option value="61">Nota de crédito (rebaja una factura)</option></select>
+              <input style={inp} placeholder={f.tipoDoc === '61' ? 'N° nota de crédito *' : 'N° factura *'} value={f.numero} onChange={e => setF({ ...f, numero: e.target.value })} />
+              {f.tipoDoc === '61' && <input style={{ ...inp, borderColor: C.rojo }} placeholder="N° de la factura que anula o rebaja" list={dlFolioId} value={f.anulaFolio || ''} onChange={e => setF({ ...f, anulaFolio: e.target.value })} title="La nota de crédito se descuenta del saldo de esa factura" />}
               <input style={inp} placeholder="Cliente" list={dlId} value={f.cliente} onChange={e => setF({ ...f, cliente: e.target.value })} />
               <input style={inp} placeholder="OT" list={dlOtId} value={f.ot} onChange={e => setF({ ...f, ot: e.target.value, cc: '' })} />
               <input style={inp} placeholder="Orden de compra" value={f.oc} onChange={e => setF({ ...f, oc: e.target.value })} />
@@ -772,11 +790,12 @@ export default function FacturasModule({ area, facturas, setFacturas, params = {
                 const perd = x.estado === 'Factoring' ? calcularPerdidaFactoring(montoFacturaDe(x), x.dias || 30, x.diasMora || 0, fSel) : null
                 return (
                 <React.Fragment key={x.id}>
-                <tr style={{ borderBottom: '1px solid #DFE4EA', opacity: x.estado === 'Anulada' ? 0.5 : 1 }}>
+                <tr style={{ borderBottom: '1px solid #DFE4EA', opacity: x.estado === 'Anulada' ? 0.5 : 1, background: esFichaNC(x) ? '#FFF6F5' : undefined }}>
                   <td style={{ ...FIJA_TD, padding: '4px 6px 4px 18px' }}>
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                       <input type="checkbox" checked={sel.has(x.id)} onChange={() => toggleSel(x.id)} aria-label={'Seleccionar factura ' + (x.numero || '')} />
                       <input value={x.numero} onChange={e => actualizar(x.id, 'numero', e.target.value)} style={{ ...inp, width: 80, fontWeight: 600 }} aria-label="N° factura" />
+                      {esFichaNC(x) && <span title={'Nota de crédito' + (x.anulaFolio ? ' · rebaja la factura ' + x.anulaFolio : ' · sin factura asociada: resta de la venta')} style={{ fontSize: 10, background: '#FCEBEA', color: C.rojo, padding: '1px 5px', fontWeight: 700 }}>NC</span>}
                     </span>
                   </td>
                   <td style={{ padding: '4px 6px' }}><input value={x.cliente} list={dlId} onChange={e => actualizar(x.id, 'cliente', e.target.value)} style={{ ...inp, width: 150 }} /></td>
@@ -793,9 +812,18 @@ export default function FacturasModule({ area, facturas, setFacturas, params = {
                   <td style={{ padding: '4px 6px', textAlign: 'right', fontWeight: 600, whiteSpace: 'nowrap' }}>{clp(montoFacturaDe(x))}</td>
                   <td style={{ padding: '4px 6px', textAlign: 'right', color: C.teal, whiteSpace: 'nowrap' }}>{clp(Math.round((x.neto || 0) * (ppmPct / 100)))}</td>
                   <td style={{ padding: '5px 6px' }}>
+                    {esFichaNC(x) ? (
+                      <div style={{ fontSize: 11.5, color: C.rojo, whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: 4 }}>Nota de crédito · rebaja factura
+                        <input value={x.anulaFolio || ''} list={dlFolioId} onChange={e => vincularNC(x, e.target.value)} placeholder="N°" title="N° de la factura que esta nota de crédito anula o rebaja (en esta área)" style={{ ...inp, width: 70 }} />
+                      </div>
+                    ) : (
+                    <>
                     <select value={x.estado} onChange={e => actualizar(x.id, 'estado', e.target.value)} style={{ border: 'none', background: fondoEstado(x.estado), color: colorEstado(x.estado), padding: '3px 6px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
                       {ESTADOS.map(s => <option key={s}>{s}</option>)}
                     </select>
+                    {ncTotalDe(x) > 0 && <div style={{ fontSize: 10.5, color: C.rojo, fontWeight: 600, marginTop: 2 }}>{estadoPagoDe(x) === 'Anulada por NC' ? 'Anulada' : 'Rebajada'} por NC {(x.ncAplicadas || []).map(n => n.folio).join(', ')}</div>}
+                    </>
+                    )}
                   </td>
                   <td style={{ padding: '5px 6px' }}>
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -867,6 +895,7 @@ export default function FacturasModule({ area, facturas, setFacturas, params = {
         </div>
         <datalist id={dlId}>{sugerencias.map(s => <option key={s} value={s} />)}</datalist>
         <datalist id={dlOtId}>{otsActivas.map(o => <option key={o.etq} value={o.n}>{o.etq}</option>)}</datalist>
+        <datalist id={dlFolioId}>{lista.filter(x => !esFichaNC(x)).map(x => <option key={x.id} value={x.numero}>{x.cliente}</option>)}</datalist>
         <datalist id={dlPlazoId}>{PLAZOS_SUGERIDOS.map(d => <option key={d} value={d}>{d === 0 ? 'Contado' : d + ' días'}</option>)}</datalist>
       </div>
       <div style={{ fontSize: 11, color: '#9AA3AD', marginTop: 6 }}>

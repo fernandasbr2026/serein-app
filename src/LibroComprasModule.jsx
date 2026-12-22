@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, useRef } from 'react'
+import { esNotaCreditoLibro, signoLibro } from './notasCredito.js'
 import * as XLSX from 'xlsx'
 import { supabase } from './supabase.js'
 import { pullState, pushState } from './sync.js'
@@ -86,7 +87,7 @@ export default function LibroComprasModule({ esGerencia = true, ots = [], factor
     const base = Array.isArray(fresco) ? fresco : (proyectos || [])
     const nuevo = base.map(p => {
       const compras = (p.compras || []).filter(c => c.libroId !== r.id)
-      const signo = String(r.document_type || '').trim() === '61' ? -1 : 1
+      const signo = signoLibro(r)
       const fila = (monto, cc, extra) => ({ id: 'lc' + r.id, proveedor: r.provider_name || '', folio: r.document_number || '', rut: r.provider_rut || '', monto: signo * monto, cc, fecha: r.emission_date || '', detalle: 'SII ' + (r.document_type || '') + (r.exenta ? ' (Exenta)' : ''), exento: !!r.exenta, origen: 'libro', libroId: r.id, ...extra })
       if (partes && partes.length > 1) {
         const mias = partes.filter(x => String(x.ot).trim() === otNumProy(p))
@@ -164,7 +165,7 @@ export default function LibroComprasModule({ esGerencia = true, ots = [], factor
   const facturaVacia = { emission_date: new Date().toISOString().slice(0, 10), document_number: '', provider_name: '', provider_rut: '', document_type: 'Factura', neto: '', iva: '', exenta: false, tipo_compra: '', centro_costo: '' }
   const [nuevaFC, setNuevaFC] = useState(facturaVacia)
   // ---------- Notas de crédito de proveedores (tipo 61): restan de las compras ----------
-  const esNC = r => String(r.document_type || '').trim() === '61'
+  const esNC = esNotaCreditoLibro   // antes solo el '61' exacto: las NC de Defontana «(61) Nota de Credito…» se sumaban como compra
   const sgn = r => esNC(r) ? -1 : 1
   const hoy = hoyISO   // hora local de Chile: toISOString() daba la fecha de mañana después de las 20:00 (auditoría C-2)
   const mismaFactura = (n, f) => !esNC(f) && String(f.document_number || '').trim() === String(n.anula_folio || '').trim() && (!n.provider_rut || !f.provider_rut || rutN(n.provider_rut) === rutN(f.provider_rut))

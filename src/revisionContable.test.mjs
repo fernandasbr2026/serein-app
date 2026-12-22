@@ -177,7 +177,7 @@ const docs = (filas, libro) => filas.map(r => normalizarDoc(r, libro))
 {
   const t = resumenTipos([venta({ document_type: 'Nota de Crédito Electrónica' }), venta({ document_type: 'Nota de Crédito Electrónica' }), venta({ document_type: '61' }), venta({ document_type: '33' }), venta({ document_type: 'Factura' })])
   const nc = t.find(x => x.texto === 'Nota de Crédito Electrónica')
-  assert.equal(nc.cantidad, 2); assert.equal(nc.codigo, '61'); assert.equal(nc.libroNoLaResta, true)
+  assert.equal(nc.cantidad, 2); assert.equal(nc.codigo, '61'); assert.equal(nc.libroNoLaResta, false)   // desde 2026-12-22 los libros reconocen la NC escrita en texto
   assert.equal(t.find(x => x.texto === '61').libroNoLaResta, false)
   assert.equal(t.find(x => x.texto === 'Factura').codigo, '33')
 }
@@ -191,7 +191,7 @@ const docs = (filas, libro) => filas.map(r => normalizarDoc(r, libro))
   })
   assert.equal(r.resumen.gruposVentas, 1)
   assert.equal(r.resumen.gruposCompras, 1)
-  assert.equal(r.resumen.alertasTipo, 1)
+  assert.equal(r.resumen.alertasTipo, 0)   // desde 2026-12-22 la NC escrita en texto sí se resta en los libros: ya no es alerta
   assert.equal(r.ventas.documentos, 3)
   assert.equal(r.compras.documentos, 2)
   // un libro vacío no rompe nada

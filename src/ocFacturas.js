@@ -1,3 +1,4 @@
+import { esNotaCreditoLibro } from './notasCredito.js'
 // Enlace automático OC ↔ factura del proveedor (Libro de Compras). Lógica pura (2026-12-11).
 // Fernanda: «que las facturas de las compras se sincronicen con las OC que se van emitiendo,
 // para saber si llegó o no la factura». La verdad sigue en `oc.facturas` (ver OrdenesCompraModule).
@@ -7,7 +8,7 @@ const dias = (a, b) => (!a || !b) ? 0 : Math.round((new Date(b) - new Date(a)) /
 
 export const facturasDe = oc => (oc && Array.isArray(oc.facturas)) ? oc.facturas : []
 export const netoOC = oc => { const it = oc.items || []; return it.length ? it.reduce((a, x) => a + n(x.cantidad) * n(x.precio), 0) : n(oc.neto != null ? oc.neto : oc.monto) }
-const esNC = r => String(r.document_type || '').trim() === '61'
+const esNC = esNotaCreditoLibro
 const usable = r => !esNC(r) && !r.oculto
 
 // Factura del libro ya ligada a alguna OC (por id del libro, o por folio+RUT si se escribió a mano).

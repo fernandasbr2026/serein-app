@@ -1,3 +1,4 @@
+import { esNotaCreditoLibro, esFichaNC } from './notasCredito.js'
 // ============================================================
 // OC del cliente (leídas del correo) ↔ facturas de venta ↔ órdenes de trabajo
 // (2026-12-16). Funciones puras, sin React ni Supabase, para que se puedan
@@ -43,11 +44,11 @@ export function facturasDeOC(doc, facturas = {}, ventas = []) {
   if (!clavesOC(n).size) return []
   const out = []
   Object.keys(facturas || {}).forEach(area => (facturas[area] || []).forEach(f => {
-    if (f.estado === 'Anulada' || f.notaCredito) return
+    if (f.estado === 'Anulada' || esFichaNC(f)) return
     if (mismaOC(n, f.oc)) out.push({ origen: area, folio: String(f.numero || '').trim(), fecha: f.fecha_emision || '', neto: Number(f.neto || f.monto) || 0, id: f.id })
   }))
   ;(ventas || []).forEach(v => {
-    if (v.oculto || String(v.document_type || '') === '61') return
+    if (v.oculto || esNotaCreditoLibro(v)) return
     if (v.oc && mismaOC(n, v.oc)) out.push({ origen: 'Libro de Ventas', folio: String(v.document_number || '').trim(), fecha: v.emission_date || '', neto: Number(v.neto) || 0, id: v.id })
   })
   // la misma factura puede estar en el área y en el libro: se deja una

@@ -45,8 +45,9 @@ export function codigoTipo(valor) {
 const NOMBRES_TIPO = { 33: 'Factura', 34: 'Factura exenta', 39: 'Boleta', 46: 'Factura de compra', 52: 'Guía de despacho', 56: 'Nota de débito', 61: 'Nota de crédito' }
 export const nombreTipo = codigo => NOMBRES_TIPO[codigo] || (codigo ? String(codigo) : 'Sin tipo')
 
-// Los libros solo reconocen como nota de crédito el '61' escrito exacto (LibroVentasModule/LibroComprasModule.esNC).
-export const librosLaTratanComoNC = tipoCrudo => String(tipoCrudo ?? '').trim() === '61'
+// Desde 2026-12-22 los libros reconocen la nota de crédito en cualquier forma ('61', '(61) Nota de Credito…', 'NC'):
+// ver notasCredito.js. Se deja la función por si algún tipo raro no se reconoce.
+export const librosLaTratanComoNC = tipoCrudo => codigoTipo(tipoCrudo) === '61'
 
 const aISO = f => String(f ?? '').slice(0, 10)
 const entero = v => { const n = Math.round(Number(v)); return isNaN(n) ? 0 : n }

@@ -9,6 +9,7 @@
 // en el servidor para el correo de cada mañana. Se prueban en alarmas.test.mjs.
 // ============================================================
 import { estadoFactura } from './ocFacturas.js'
+import { esFichaNC } from './notasCredito.js'
 import { diasParaVencer, hoyISO, sumarDias } from './vencimientos.js'
 
 export const VENTANA_DIAS = 15
@@ -53,13 +54,13 @@ export const saldoCobroDe = x => {
   if (!x || x.estado === 'Anulada' || x.estado === 'Pagado') return 0
   const bruto = brutoDe(x)
   if (x.estado === 'Factoring') return bruto
-  const abonado = (x.abonos || []).reduce((a, ab) => a + num(ab.monto), 0) + (x.ncAplicadas || []).reduce((a, nc) => a + num(nc.monto), 0)
+  const abonado = (x.abonos || []).reduce((a, ab) => a + num(ab.monto), 0) + (x.ncAplicadas || []).reduce((a, nc) => a + num(nc.bruto != null ? nc.bruto : nc.monto), 0)
   return Math.max(0, bruto - abonado)
 }
 export function cobrosPorVencer(facturasPorArea, { hoy = hoyISO(), ventana = VENTANA_DIAS } = {}) {
   const out = []
   Object.entries(facturasPorArea || {}).forEach(([area, lista]) => (lista || []).forEach(x => {
-    if (!x || !x.vencimiento) return
+    if (!x || !x.vencimiento || esFichaNC(x)) return   // una nota de crédito no se cobra
     const saldo = saldoCobroDe(x)
     if (saldo <= 0) return
     const dias = diasParaVencer(x.vencimiento, hoy)

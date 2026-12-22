@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react'
+import { esNotaCreditoLibro } from './notasCredito.js'
 import { num } from './numeros.js'
 import { Plus, Trash2, Search, ChevronDown, ChevronUp, Download } from 'lucide-react'
 import Paginador, { paginar } from './Paginador.jsx'
@@ -171,7 +172,7 @@ export function FacturasDeOC({ oc, libroCompras = [], ocs = [], onChange, compac
   const facturas = facturasDeOC(oc)
   const rut = rutNorm(oc.rut)
   // Facturas del libro del mismo proveedor (no notas de crédito) que todavía no están ligadas a ninguna OC
-  const candidatas = (libroCompras || []).filter(r => String(r.document_type || '').trim() !== '61' && (!rut || rutNorm(r.provider_rut) === rut) && !ocDeFactura(ocs, r))
+  const candidatas = (libroCompras || []).filter(r => !esNotaCreditoLibro(r) && (!rut || rutNorm(r.provider_rut) === rut) && !ocDeFactura(ocs, r))
   const vincular = r => onChange([...facturas, filaAFactura(r)])
   const quitar = i => onChange(facturas.filter((_, j) => j !== i))
   const manual = () => { const f = folioManual.trim(); if (!f) return; onChange([...facturas, { libroId: null, folio: f, fecha: '', neto: 0, rut: oc.rut || '' }]); setFolioManual('') }
