@@ -80,27 +80,32 @@ async function bloque(id: string): Promise<any> {
 // con saldo se le manda UN correo por etapa al correo guardado del cliente en Clientes y
 // Proveedores (serein_contactos.clientes). El registro queda en cobranza_envios (índice
 // único por área+número+etapa para los automáticos: nunca se repite una etapa).
-const DIAS_BOLETIN = 15;
-const etapaCobranza = (dias: number) => dias >= 0 ? "por_vencer" : dias > -8 ? "vencida" : dias > -DIAS_BOLETIN ? "segundo" : "boletin";
-const nombreEtapa = (e: string) => ({ por_vencer: "Recordatorio", vencida: "Primer aviso", segundo: "Segundo aviso", boletin: "Aviso Boletín Comercial" } as Record<string, string>)[e] || e;
-const DATOS_PAGO = "Servicios de Revestimientos Industriales SpA, RUT 76.860.656-0, Banco de Chile, Cuenta corriente 532147409";
+// Calendario de cobranza (Fernanda, 2026-12-22): día 1 amable · día 7 se reitera el amable ·
+// día 15 formal (advierte gestiones al superar los 20 días) · día 21 revisión interna, sin
+// correo automático al cliente. Claves de etapa sin cambio para no romper cobranza_envios.
+const DIAS_FORMAL = 15, DIAS_REVISION = 21, DIAS_BOLETIN = 20;
+const etapaCobranza = (dias: number) => dias >= 0 ? "por_vencer" : dias > -7 ? "vencida" : dias > -DIAS_FORMAL ? "segundo" : dias > -DIAS_REVISION ? "boletin" : "revision";
+const nombreEtapa = (e: string) => ({ por_vencer: "Recordatorio", vencida: "Cobranza amable (día 1)", segundo: "Reiteración amable (día 7)", boletin: "Cobranza formal (día 15)", revision: "Revisión interna (21+ días)" } as Record<string, string>)[e] || e;
 const normNombre = (s: unknown) => String(s || "").trim().toLowerCase().replace(/\s+/g, " ");
 const correoDeCliente = (clientes: any[], nombre: unknown) => { const c = clientes.find((k) => k && normNombre(k.nombre) === normNombre(nombre)); return c ? String(c.correo || "").trim() : ""; };
 const correoValido = (v: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
-function textoCobranza(x: any, dias: number, saldo: number, empresa = "SEREIN Group") {
+function textoCobranza(x: any, dias: number, saldo: number, empresa = "SEREIN GROUP") {
+  // Textos redactados por Fernanda (2026-12-22); mismos que src/alarmas.js.
   const etapa = etapaCobranza(dias);
+  const formal = etapa === "boletin" || etapa === "revision";
   const bruto = brutoDe(x);
-  const ref = `factura N° ${x.numero}${x.oc ? ` (OC ${x.oc})` : ""}, emitida el ${fechaCL(x.fecha_emision)} por ${clp(bruto)}${saldo < bruto ? ` (saldo pendiente ${clp(saldo)})` : ""}`;
-  const atraso = -dias === 1 ? "1 día" : `${-dias} días`;
-  const faltan = Math.max(0, DIAS_BOLETIN + dias);
-  const comprobante = "Si la factura ya se encuentra pagada, le agradeceremos enviarnos el comprobante de pago respondiendo a este correo, para registrarlo y dejar sin efecto este aviso.";
-  const factoring = x.estado === "Factoring" ? `\nImportante: esta factura fue cedida a factoring, por lo que el pago debe hacerse a la entidad de factoring indicada en el documento, no a ${empresa}.\n` : "";
-  let asunto = "", centro = "";
-  if (etapa === "por_vencer") { asunto = `${empresa} · Factura N° ${x.numero} vence el ${fechaCL(x.vencimiento)}`; centro = `Les recordamos que la ${ref} ${dias === 0 ? "vence hoy" : `vence el ${fechaCL(x.vencimiento)} (en ${dias} día${dias === 1 ? "" : "s"})`}.\n\nAgradeceremos programar su pago dentro del plazo.`; }
-  else if (etapa === "vencida") { asunto = `${empresa} · Factura N° ${x.numero} vencida: solicitud de fecha de pago`; centro = `Les informamos que la ${ref} se encuentra VENCIDA desde el ${fechaCL(x.vencimiento)} (${atraso} de atraso).\n\nLe solicitamos indicarnos la fecha en que se realizará el pago.\n\nLe recordamos que, cumplidos ${DIAS_BOLETIN} días desde el vencimiento, la factura será informada en el Boletín Comercial.`; }
-  else if (etapa === "segundo") { asunto = `${empresa} · Segundo aviso: factura N° ${x.numero} vencida hace ${atraso}`; centro = `Les escribimos por segunda vez respecto de la ${ref}, VENCIDA desde el ${fechaCL(x.vencimiento)} (${atraso} de atraso), sin que hayamos recibido el pago ni una fecha comprometida.\n\nLe solicitamos indicarnos la fecha de pago a la brevedad.\n\nQuedan ${faltan} día${faltan === 1 ? "" : "s"} para que se cumplan los ${DIAS_BOLETIN} días de vencimiento, momento en que la factura será informada en el Boletín Comercial.`; }
-  else { asunto = `${empresa} · Factura N° ${x.numero}: ${DIAS_BOLETIN} días de vencimiento, informe al Boletín Comercial`; centro = `La ${ref} se encuentra VENCIDA desde el ${fechaCL(x.vencimiento)} (${atraso} de atraso), cumpliendo el plazo de ${DIAS_BOLETIN} días informado en nuestros avisos anteriores.\n\nEn consecuencia, corresponde informar la factura en el Boletín Comercial, salvo que recibamos el pago o su comprobante en las próximas 48 horas.\n\nLe solicitamos regularizar el pago o indicarnos de inmediato la fecha en que se realizará.`; }
-  const cuerpo = `Estimados ${x.cliente || "señores"}:\n\n${centro}\n${factoring}\n${comprobante}\n\n${x.estado === "Factoring" ? "" : "Datos para transferencia: " + DATOS_PAGO + ".\n\n"}Ante cualquier consulta quedamos atentos.\n\nSaludos cordiales,\n${empresa}`;
+  const venc = dias >= 0 ? ` · vence el ${fechaCL(x.vencimiento)}` : ` · vencida el ${fechaCL(x.vencimiento)} (${-dias} día${-dias === 1 ? "" : "s"} de atraso)`;
+  const detalle = `• Factura N° ${x.numero}${x.oc ? ` · OC ${x.oc}` : ""} · emitida el ${fechaCL(x.fecha_emision)}${venc} · ${clp(bruto)}${saldo < bruto ? ` (saldo pendiente ${clp(saldo)})` : ""}`;
+  const factoring = x.estado === "Factoring" ? `\n\nImportante: esta factura fue cedida a factoring, por lo que el pago debe hacerse a la entidad de factoring indicada en el documento, no a ${empresa}.` : "";
+  const nombre = String(x.cliente || "").trim() || "cliente";
+  const firma = `Saludos cordiales,\n\nDepartamento de Administración y Finanzas\n${empresa}`;
+  if (formal) {
+    const asunto = `${empresa} · Saldo vencido · Factura N° ${x.numero}`;
+    const cuerpo = `Estimado/a ${nombre}:\n\nJunto con saludar y esperando que se encuentre muy bien, nos ponemos nuevamente en contacto respecto a los siguientes documentos, que a la fecha mantienen un saldo vencido pendiente de regularización.\n\n${detalle}${factoring}\n\nAgradeceríamos contar a la brevedad con una programación de pago o, en caso de que los documentos ya se encuentren cancelados, recibir el comprobante de pago en respuesta a este mismo correo.\n\nAsimismo, informamos que, de acuerdo con nuestras políticas internas de crédito y cobranza, los documentos que superen los ${DIAS_BOLETIN} días de atraso estarán sujetos a gestiones adicionales de cobranza, incluida su eventual publicación en el Boletín Comercial, cuando legalmente proceda.\n\nNuestro interés es mantener una buena relación comercial y evitar llegar a dichas instancias, por lo que agradecemos su colaboración para regularizar los saldos pendientes.\n\nQuedamos atentos a su pronta respuesta.\n\n${firma}`;
+    return { etapa, asunto, cuerpo };
+  }
+  const asunto = `${empresa} · ${etapa === "segundo" ? "Reiteración: programación" : "Programación"} de pago · Factura N° ${x.numero}`;
+  const cuerpo = `Estimado/a ${nombre}:\n\nJunto con saludar y esperando que se encuentre muy bien, quisiera solicitar información respecto a la programación de pago de los siguientes documentos, que a la fecha figuran pendientes en nuestro sistema.\n\n${detalle}${factoring}\n\nAgradeceríamos confirmar la fecha estimada de pago o, en caso de que los documentos ya se encuentren cancelados, enviar el comprobante de pago en respuesta a este mismo correo, con el fin de actualizar nuestros registros.\n\nDesde ya, agradecemos su gestión y quedamos atentos a sus comentarios.\n\n${firma}`;
   return { etapa, asunto, cuerpo };
 }
 // ---------- Pendientes de limpieza de datos (2026-12-21) ----------
@@ -183,7 +188,9 @@ Deno.serve(async (req) => {
 
     // --- Cobranza automática: una etapa por factura vencida, solo clientes con correo ---
     const enviadas: any[] = [], fallidas: any[] = [];
-    const vencidasConCorreo = cobros.filter((c) => c.dias < 0 && correoValido(c.correo));
+    // Desde el día 21 ya no se le escribe solo al cliente: pasa a revisión interna (sección aparte del resumen).
+    const vencidasConCorreo = cobros.filter((c) => c.dias < 0 && c.dias > -DIAS_REVISION && correoValido(c.correo));
+    const enRevision = cobros.filter((c) => c.dias <= -DIAS_REVISION);
     const cobranzaApagada = /^(off|no|false|0)$/i.test((Deno.env.get("COBRANZA_AUTO") || "").trim());
     const hacerCobranza = body.enviar !== false && body.cobranza !== false && !cobranzaApagada && apiKey && fromCob;
     if (hacerCobranza && vencidasConCorreo.length) {
@@ -228,11 +235,13 @@ Deno.serve(async (req) => {
       tabla(["Factura", "Cliente", "Área", "Vencimiento", "Saldo", "Correo"], cobros.map((c) => `<tr><td ${td}><b>${esc(c.x.numero)}</b>${c.factoring ? " <span style='font-size:10px;color:#C2570B'>FACTORING</span>" : ""}</td><td ${td}>${esc(c.x.cliente || "—")}</td><td ${td}>${esc(c.area)}</td><td ${td} style="color:${col(c.dias)};font-weight:700">${fechaCL(c.x.vencimiento)} · ${txtDias(c.dias)}</td><td ${td}>${clp(c.saldo)}</td><td ${td}>${c.correo ? esc(c.correo) : "<span style='color:#C5453D'>sin correo</span>"}</td></tr>`)));
     if (enviadas.length || fallidas.length) html += seccion(`Cobranzas enviadas hoy a clientes: ${enviadas.length}${fallidas.length ? ` · ${fallidas.length} con error` : ""}`, "#1B6E3A",
       tabla(["Factura", "Cliente", "Etapa", "Saldo", "Correo"], [...enviadas.map((e) => `<tr><td ${td}><b>${esc(e.numero)}</b></td><td ${td}>${esc(e.cliente || "—")}</td><td ${td}>${esc(nombreEtapa(e.etapa))}</td><td ${td}>${clp(e.saldo)}</td><td ${td}>${esc(e.correo)}</td></tr>`), ...fallidas.map((f) => `<tr><td ${td}><b>${esc(f.numero)}</b></td><td ${td}>${esc(f.cliente || "—")}</td><td ${td} colspan="3" style="color:#C5453D">No se pudo enviar: ${esc(f.error)}</td></tr>`)]));
+    if (enRevision.length) html += seccion(`Revisión interna: ${enRevision.length} factura(s) con ${DIAS_REVISION} días o más de atraso (ya no reciben correo automático)`, "#5B4A8A",
+      tabla(["Factura", "Cliente", "Área", "Vencimiento", "Saldo"], enRevision.map((c) => `<tr><td ${td}><b>${esc(c.x.numero)}</b></td><td ${td}>${esc(c.x.cliente || "—")}</td><td ${td}>${esc(c.area)}</td><td ${td} style="color:#C5453D;font-weight:700">${fechaCL(c.x.vencimiento)} · ${txtDias(c.dias)}</td><td ${td}>${clp(c.saldo)}</td></tr>`)) + `<div style="font-size:12px;color:#6B7280;margin-top:4px">Decidir las gestiones de cobranza que correspondan (Boletín Comercial u otras). En el ERP: Facturas › Cobranza, botón de correo para escribir uno a mano.</div>`);
     if (sinCorreo.length) html += seccion(`Clientes sin correo (${sinCorreo.length}): no reciben la cobranza automática`, "#D9600A",
       tabla(["Cliente", "Facturas", "Vencidas", "Saldo"], sinCorreo.slice(0, 40).map((k) => `<tr><td ${td}><b>${esc(k.cliente)}</b></td><td ${td}>${k.facturas}</td><td ${td} style="color:${k.vencidas ? "#C5453D" : "#191C20"}">${k.vencidas}</td><td ${td}>${clp(k.saldo)}</td></tr>`)) + `<div style="font-size:12px;color:#6B7280;margin-top:4px">Se cargan en el ERP: Facturas › Cobranza › «Clientes sin correo» (o en Clientes y Proveedores).</div>`);
     if (limpieza.length) html += seccion(`Datos por limpiar (${limpieza.reduce((a, g) => a + g.items.length, 0)}): quién y dónde`, "#8A5A0B",
       limpieza.map((g) => `<div style="margin:8px 0 10px"><div style="font-size:13px"><b>${esc(g.titulo)}</b> (${g.items.length}) · <span style="color:#B7791F;font-weight:700">${esc(g.encargado)}</span> · <span style="color:#6B7280">${esc(g.donde)}</span></div><div style="font-size:12px;color:#374151;margin-top:3px">${g.items.slice(0, 12).map(esc).join(" &nbsp;|&nbsp; ")}${g.items.length > 12 ? ` &nbsp;|&nbsp; <i>y ${g.items.length - 12} más (se ven en el ERP)</i>` : ""}</div></div>`).join(""));
-    html += `<div style="margin-top:18px;font-size:11px;color:#8A939E">Se revisa cada mañana. Cobranza automática${cobranzaApagada ? " (APAGADA por el secreto COBRANZA_AUTO)" : ""}: primer aviso al vencer, segundo a los 8 días y aviso de Boletín Comercial a los ${DIAS_BOLETIN}; cada etapa se manda una sola vez. En el ERP: Proveedores y Pagos › Resumen, Órdenes de Compra (columna Factura) y Facturas › Cobranza.</div></div>`;
+    html += `<div style="margin-top:18px;font-size:11px;color:#8A939E">Se revisa cada mañana. Cobranza automática${cobranzaApagada ? " (APAGADA por el secreto COBRANZA_AUTO)" : ""}: correo amable al día 1, reiteración al día 7, correo formal al día ${DIAS_FORMAL} y revisión interna desde el día ${DIAS_REVISION}; cada etapa se manda una sola vez. En el ERP: Proveedores y Pagos › Resumen, Órdenes de Compra (columna Factura) y Facturas › Cobranza.</div></div>`;
     const asunto = `[ERP Serein] ${resumen.pagosVencidos + resumen.cobrosVencidos > 0 ? "VENCIDOS · " : ""}${pagos.length} pago(s), ${cobros.length} cobro(s), ${enviadas.length} cobranza(s) enviada(s), ${sinFactura.length} OC sin factura · ${fechaCL(hoy)}`;
     const res = await fetch("https://api.resend.com/emails", { method: "POST", headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" }, body: JSON.stringify({ from, to: to.split(",").map((s) => s.trim()).filter(Boolean), subject: asunto, html }) });
     if (!res.ok) return json({ ok: false, error: "Resend respondió " + res.status + ": " + (await res.text()).slice(0, 200), ...resumen });

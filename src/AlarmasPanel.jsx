@@ -141,12 +141,14 @@ export function AlarmasPagosProveedor({ ocs = [] }) {
 // ya pagó). Los clientes sin correo se listan aparte para cargarlo ahí mismo: con el
 // correo guardado, la función alertas-diarias manda la cobranza sola cada mañana.
 const emailOk = v => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(v || '').trim())
-const colorEtapa = e => e === 'boletin' ? C.rojo : e === 'segundo' ? '#B3261E' : e === 'vencida' ? '#D9600A' : C.naranja
+const colorEtapa = e => e === 'revision' ? '#5B4A8A' : e === 'boletin' ? C.rojo : e === 'segundo' ? '#B3261E' : e === 'vencida' ? '#D9600A' : C.naranja
 export function CobrosPorVencer({ lista = [], area, clientes = [], onAviso = () => {}, onGuardarCorreo = null }) {
   const cobros = cobrosPorVencer({ [area]: lista })
   const [abierto, setAbierto] = useState(true)
   const [msg, setMsg] = useState(null)
   const [enviando, setEnviando] = useState(null)
+  // Borrador editable del correo de cobranza (Fernanda pidió corregir el texto y elegir el tono antes de enviar).
+  const [borrador, setBorrador] = useState(null)
   const [autos, setAutos] = useState([])
   const [correosNuevos, setCorreosNuevos] = useState({})
   const [guardando, setGuardando] = useState('')
@@ -177,8 +179,8 @@ export function CobrosPorVencer({ lista = [], area, clientes = [], onAviso = () 
     if (!emailOk(para)) { setMsg({ ok: false, txt: 'Ese correo no se ve válido: ' + para }); return '' }
     return para
   }
-  const mandar = async (x, para, { confirmar = true } = {}) => {
-    const t = textoAvisoCobro(x)
+  const mandar = async (x, para, { confirmar = true, texto = null } = {}) => {
+    const t = texto ? { ...textoAvisoCobro(x), ...texto } : textoAvisoCobro(x)
     if (confirmar && !window.confirm(`Se enviará a ${para}:\n\n${t.asunto}\n\n${t.cuerpo}\n\n¿Enviar?`)) return false
     const { data, error } = await supabase.functions.invoke('aviso-cobro-cliente', { body: { para, asunto: t.asunto, cuerpo: t.cuerpo, factura: x.numero, cliente: x.cliente, etapa: t.etapa, area, facturaId: x.id, saldo: t.saldo, dias: t.dias } })
     if (error) throw error
@@ -186,10 +188,18 @@ export function CobrosPorVencer({ lista = [], area, clientes = [], onAviso = () 
     registrar(x, 'correo', para, t.etapa)
     return true
   }
-  const porCorreo = async x => {
+  // Abre el borrador: tono sugerido por los días de atraso, texto editable.
+  const porCorreo = x => {
     const para = pedirCorreo(x); if (!para) return
-    setEnviando(x.id); setMsg(null)
-    try { if (await mandar(x, para)) setMsg({ ok: true, txt: `Cobranza de la factura ${x.numero} enviada a ${para}.` }) }
+    const t = textoAvisoCobro(x)
+    setMsg(null); setBorrador({ x, para, tono: t.tono, asunto: t.asunto, cuerpo: t.cuerpo })
+  }
+  const cambiarTono = tono => setBorrador(b => { if (!b) return b; const t = textoAvisoCobro(b.x, { tono }); return { ...b, tono, asunto: t.asunto, cuerpo: t.cuerpo } })
+  const enviarBorrador = async () => {
+    const b = borrador; if (!b) return
+    if (!b.asunto.trim() || !b.cuerpo.trim()) { setMsg({ ok: false, txt: 'El asunto y el texto no pueden quedar vacíos.' }); return }
+    setEnviando(b.x.id); setMsg(null)
+    try { if (await mandar(b.x, b.para, { confirmar: false, texto: { asunto: b.asunto.trim(), cuerpo: b.cuerpo } })) { setMsg({ ok: true, txt: `Cobranza de la factura ${b.x.numero} enviada a ${b.para} (${b.tono}).` }); setBorrador(null) } }
     catch (e) { setMsg({ ok: false, txt: 'No se pudo enviar: ' + ((e && e.message) || String(e)) }) }
     setEnviando(null)
   }
@@ -241,9 +251,29 @@ export function CobrosPorVencer({ lista = [], area, clientes = [], onAviso = () 
         <div style={{ padding: '0 16px 12px' }}>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 8 }}>
             <button type="button" onClick={enviarTodas} disabled={!!enviando || !vencidas.length} title="Manda la cobranza de cada factura vencida al correo guardado del cliente (una por factura)" style={btn({ background: C.rojo, color: '#fff', border: 'none', opacity: vencidas.length ? 1 : 0.5 })}><Send size={13} /> {enviando === 'todas' ? 'Enviando…' : `Enviar cobranza a todas las vencidas (${paraTodas.length})`}</button>
-            <span style={{ fontSize: 11.5, color: C.gris }}>Cada mañana el ERP manda sola la cobranza de las vencidas a los clientes con correo: primer aviso al vencer, segundo a los 8 días y aviso de Boletín Comercial a los {DIAS_BOLETIN}. Acá se puede adelantar.</span>
+            <span style={{ fontSize: 11.5, color: C.gris }}>Cada mañana el ERP manda sola la cobranza de las vencidas a los clientes con correo: correo amable al día 1, se reitera al día 7, correo formal al día 15 (advierte las gestiones al superar los {DIAS_BOLETIN} días) y desde el día 21 queda para revisión interna. Acá se puede adelantar o escribir uno a mano.</span>
           </div>
           {msg && <div style={{ fontSize: 12.5, color: msg.ok ? C.verde : C.rojo, fontWeight: 600, marginBottom: 6 }}>{msg.txt}</div>}
+          {borrador && (
+            <div style={{ border: '1px solid ' + (borrador.tono === 'formal' ? C.rojo : C.naranja), background: '#FFFDFB', padding: '10px 12px', marginBottom: 10 }}>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 8 }}>
+                <b style={{ fontSize: 13 }}>Cobranza · factura {borrador.x.numero} · {borrador.x.cliente}</b>
+                <span style={{ fontSize: 12, color: C.gris }}>para {borrador.para}</span>
+                <span style={{ marginLeft: 'auto', display: 'flex', gap: 4, alignItems: 'center' }}>
+                  <span style={{ fontSize: 11, color: C.gris }}>Tono:</span>
+                  <button type="button" onClick={() => cambiarTono('amable')} style={btn(borrador.tono === 'amable' ? { background: C.naranja, color: '#fff', border: 'none' } : {})}>Amable</button>
+                  <button type="button" onClick={() => cambiarTono('formal')} style={btn(borrador.tono === 'formal' ? { background: C.rojo, color: '#fff', border: 'none' } : {})}>Formal</button>
+                </span>
+              </div>
+              <input value={borrador.asunto} onChange={e => setBorrador(b => ({ ...b, asunto: e.target.value }))} style={{ width: '100%', boxSizing: 'border-box', border: '1px solid #DFE4EA', padding: '6px 8px', fontSize: 12.5, fontWeight: 600, marginBottom: 6 }} />
+              <textarea value={borrador.cuerpo} onChange={e => setBorrador(b => ({ ...b, cuerpo: e.target.value }))} rows={14} style={{ width: '100%', boxSizing: 'border-box', border: '1px solid #DFE4EA', padding: '8px', fontSize: 12.5, lineHeight: 1.45, fontFamily: 'inherit', resize: 'vertical' }} />
+              <div style={{ fontSize: 11, color: C.gris, margin: '4px 0 8px' }}>Puedes corregir el texto antes de enviar. El tono se sugiere por los días de atraso: amable hasta el día 14, formal desde el 15. Cambiar el tono vuelve a escribir el texto.</div>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button type="button" onClick={enviarBorrador} disabled={!!enviando} style={btn({ background: C.verde, color: '#fff', border: 'none' })}><Send size={12} /> {enviando === borrador.x.id ? 'Enviando…' : 'Enviar correo'}</button>
+                <button type="button" onClick={() => setBorrador(null)} style={btn()}>Cancelar</button>
+              </div>
+            </div>
+          )}
           <div style={{ overflowX: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
               <thead><tr style={{ borderBottom: '1px solid #E4E8ED' }}>{['Factura', 'Cliente', 'OT / OC', 'Vence', 'Saldo', 'Etapa', 'Último aviso', 'Cobranza'].map(h => <th key={h} style={{ textAlign: 'left', padding: '5px 6px', fontSize: 10.5, color: C.gris, textTransform: 'uppercase', whiteSpace: 'nowrap' }}>{h}</th>)}</tr></thead>
@@ -264,7 +294,7 @@ export function CobrosPorVencer({ lista = [], area, clientes = [], onAviso = () 
                       <td style={{ padding: '6px', color: C.gris, fontSize: 11.5, whiteSpace: 'nowrap' }}>{u ? `${fechaCL(u.fecha)} · ${u.via}${u.etapa ? ' · ' + nombreEtapaCobranza(u.etapa) : ''}${u.para ? ' · ' + u.para : ''}` : '—'}</td>
                       <td style={{ padding: '6px', whiteSpace: 'nowrap' }}>
                         <div style={{ display: 'flex', gap: 5 }}>
-                          <button type="button" onClick={() => porCorreo(x)} disabled={!!enviando} title="Enviar la cobranza por correo desde el ERP (pide fecha de pago, avisa del Boletín Comercial a los 15 días y pide el comprobante si ya pagó)" style={btn({ background: C.azul, color: '#fff', border: 'none' })}><Mail size={12} /> {enviando === x.id ? 'Enviando…' : 'Enviar cobranza'}</button>
+                          <button type="button" onClick={() => porCorreo(x)} disabled={!!enviando} title="Abrir el correo de cobranza para revisarlo, corregirlo y enviarlo desde el ERP" style={btn({ background: C.azul, color: '#fff', border: 'none' })}><Mail size={12} /> {enviando === x.id ? 'Enviando…' : 'Enviar cobranza'}</button>
                           <button type="button" onClick={() => porWhatsApp(x)} title="Abrir WhatsApp con el texto listo" style={btn({ color: '#128C7E', borderColor: '#128C7E' })}><MessageCircle size={12} /></button>
                           <button type="button" onClick={() => copiar(x)} title="Copiar el texto de la cobranza" style={btn()}><Copy size={12} /></button>
                         </div>
