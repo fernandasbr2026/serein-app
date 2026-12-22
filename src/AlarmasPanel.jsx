@@ -206,6 +206,10 @@ export function CobrosPorVencer({ lista = [], area, clientes = [], onAviso = () 
   const vencidas = cobros.filter(c => c.dias < 0)
   const hoy = hoyISO()
   const paraTodas = vencidas.filter(c => correoDeCliente(clientes, c.factura.cliente) && !(ultimoDe(c) && ultimoDe(c).fecha === hoy))
+  // «Para revisar hoy» (Fernanda, 2026-12-22: quiere ver cada correo antes de que salga): facturas vencidas
+  // con correo cuya etapa actual (día 1 / 7 / 15) todavía no se ha mandado por ninguna vía. Nada sale solo.
+  const etapaEnviada = (c, et) => (c.avisado && c.avisado.etapa === et) || autos.some(a => String(a.numero) === String(c.factura.numero) && a.etapa === et)
+  const porRevisar = vencidas.filter(c => { const et = etapaCobranza(c.dias); return et !== 'revision' && correoDeCliente(clientes, c.factura.cliente) && !etapaEnviada(c, et) })
   const enviarTodas = async () => {
     if (!paraTodas.length) { setMsg({ ok: false, txt: 'No hay facturas vencidas con correo del cliente pendientes de aviso hoy.' }); return }
     const resumen = paraTodas.map(c => `· ${c.factura.numero} · ${c.factura.cliente} · ${clp(c.saldo)} · ${nombreEtapaCobranza(etapaCobranza(c.dias))}`).join('\n')
@@ -251,8 +255,20 @@ export function CobrosPorVencer({ lista = [], area, clientes = [], onAviso = () 
         <div style={{ padding: '0 16px 12px' }}>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 8 }}>
             <button type="button" onClick={enviarTodas} disabled={!!enviando || !vencidas.length} title="Manda la cobranza de cada factura vencida al correo guardado del cliente (una por factura)" style={btn({ background: C.rojo, color: '#fff', border: 'none', opacity: vencidas.length ? 1 : 0.5 })}><Send size={13} /> {enviando === 'todas' ? 'Enviando…' : `Enviar cobranza a todas las vencidas (${paraTodas.length})`}</button>
-            <span style={{ fontSize: 11.5, color: C.gris }}>Cada mañana el ERP manda sola la cobranza de las vencidas a los clientes con correo: correo amable al día 1, se reitera al día 7, correo formal al día 15 (advierte las gestiones al superar los {DIAS_BOLETIN} días) y desde el día 21 queda para revisión interna. Acá se puede adelantar o escribir uno a mano.</span>
+            <span style={{ fontSize: 11.5, color: C.gris }}>Ningún correo de cobranza sale solo: cada mañana el ERP prepara los que tocan (amable al día 1, se reitera al día 7, formal al día 15 advirtiendo las gestiones al superar los {DIAS_BOLETIN} días; desde el día 21 queda para revisión interna) y acá se revisan, se corrigen y se envían.</span>
           </div>
+          {porRevisar.length > 0 && (
+            <div style={{ border: '1px solid #BFD3EC', background: '#F3F8FD', padding: '8px 12px', marginBottom: 10 }}>
+              <div style={{ fontSize: 12.5, fontWeight: 700, color: '#1F5FA8', marginBottom: 4 }}>Para revisar hoy · {porRevisar.length} correo{porRevisar.length === 1 ? '' : 's'} de cobranza listo{porRevisar.length === 1 ? '' : 's'} (no se mandan hasta que los apruebes)</div>
+              {porRevisar.map(c => { const x = c.factura; const et = etapaCobranza(c.dias); return (
+                <div key={x.id || x.numero} style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', fontSize: 12.5, padding: '4px 0', borderTop: '1px solid #E2ECF7' }}>
+                  <b>Factura {x.numero}</b><span>{x.cliente}</span><span style={{ color: C.gris }}>{clp(c.saldo)} · {-c.dias} día{-c.dias === 1 ? '' : 's'} de atraso</span>
+                  <span style={{ fontSize: 10.5, fontWeight: 700, color: '#fff', background: colorEtapa(et), padding: '2px 7px' }}>{nombreEtapaCobranza(et)}</span>
+                  <span style={{ color: C.gris, fontSize: 11.5 }}>{correoDeCliente(clientes, x.cliente)}</span>
+                  <button type="button" onClick={() => porCorreo(x)} disabled={!!enviando} style={btn({ background: C.azul, color: '#fff', border: 'none', marginLeft: 'auto' })}><Mail size={12} /> Revisar y enviar</button>
+                </div>) })}
+            </div>
+          )}
           {msg && <div style={{ fontSize: 12.5, color: msg.ok ? C.verde : C.rojo, fontWeight: 600, marginBottom: 6 }}>{msg.txt}</div>}
           {borrador && (
             <div style={{ border: '1px solid ' + (borrador.tono === 'formal' ? C.rojo : C.naranja), background: '#FFFDFB', padding: '10px 12px', marginBottom: 10 }}>

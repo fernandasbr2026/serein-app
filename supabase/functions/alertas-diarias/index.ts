@@ -11,6 +11,11 @@
 //   - OC emitidas hace 7+ días sin número de factura del proveedor.
 //   - Facturas de venta con saldo por cobrar que vencen dentro de 15 días o ya vencieron.
 // Si hay algo, manda UN correo a ALERTAS_EMAIL_TO (administración) con Resend.
+// Cobranza (2026-12-22, Fernanda: «los correos quiero ver yo primero antes de enviar
+// automático»): por defecto NO se le escribe solo a ningún cliente. La función arma la lista
+// de correos que tocan hoy (una etapa por factura) y la deja en el resumen y en el panel
+// Facturas › Cobranza, donde ella los revisa, corrige y envía. Solo si el secreto
+// COBRANZA_AUTO vale «on» vuelve el envío automático de antes:
 // Cobranza automática (2026-12-21): además manda a cada cliente con correo la cobranza de
 // sus facturas vencidas, una vez por etapa (vencida / segundo aviso / Boletín Comercial),
 // y lista en el resumen los clientes sin correo. Body { cobranza:false } la salta.
@@ -129,8 +134,9 @@ function pendientesLimpieza(ots: any[], ocs: any[], sinFactura: any[], sinCorreo
   if (aprobadas.length) g.push({ titulo: "Cotizaciones aprobadas sin OT", encargado: "Comercial", donde: "Cotizaciones › Crear OT", items: aprobadas.map((c) => `COT ${c.folio} · ${c.cliente || "—"} · ${fechaCL(c.fecha)}`) });
   return g;
 }
+// Todas las vías (auto y las hechas a mano desde el ERP): si ella ya mandó la etapa, no se vuelve a proponer.
 async function yaEnviadas(): Promise<Set<string>> {
-  const r = await fetch(url() + "/rest/v1/cobranza_envios?select=area,numero,etapa&via=eq.auto&limit=5000", { headers: H() });
+  const r = await fetch(url() + "/rest/v1/cobranza_envios?select=area,numero,etapa&limit=5000", { headers: H() });
   if (!r.ok) return new Set();
   const filas = await r.json();
   return new Set((Array.isArray(filas) ? filas : []).map((f: any) => f.area + "|" + f.numero + "|" + f.etapa));
@@ -191,10 +197,19 @@ Deno.serve(async (req) => {
     // Desde el día 21 ya no se le escribe solo al cliente: pasa a revisión interna (sección aparte del resumen).
     const vencidasConCorreo = cobros.filter((c) => c.dias < 0 && c.dias > -DIAS_REVISION && correoValido(c.correo));
     const enRevision = cobros.filter((c) => c.dias <= -DIAS_REVISION);
-    const cobranzaApagada = /^(off|no|false|0)$/i.test((Deno.env.get("COBRANZA_AUTO") || "").trim());
-    const hacerCobranza = body.enviar !== false && body.cobranza !== false && !cobranzaApagada && apiKey && fromCob;
+    // Apagada salvo que el secreto COBRANZA_AUTO diga «on»: ella revisa cada correo antes de enviarlo.
+    const cobranzaAuto = /^(on|si|sí|yes|true|1)$/i.test((Deno.env.get("COBRANZA_AUTO") || "").trim());
+    const cobranzaApagada = !cobranzaAuto;
+    const hacerCobranza = body.enviar !== false && body.cobranza !== false && cobranzaAuto && apiKey && fromCob;
+    // Correos que tocan hoy y nadie ha mandado todavía (ni el ERP ni a mano): van al resumen como «por revisar».
+    const hechas = vencidasConCorreo.length ? await yaEnviadas() : new Set<string>();
+    const porRevisar: any[] = [];
+    for (const c of vencidasConCorreo) {
+      const t = textoCobranza(c.x, c.dias, c.saldo);
+      if (hechas.has(c.area + "|" + c.x.numero + "|" + t.etapa)) continue;
+      porRevisar.push({ numero: c.x.numero, cliente: c.x.cliente, correo: c.correo, etapa: t.etapa, asunto: t.asunto, saldo: c.saldo, dias: c.dias, area: c.area });
+    }
     if (hacerCobranza && vencidasConCorreo.length) {
-      const hechas = await yaEnviadas();
       let n = 0;
       for (const c of vencidasConCorreo) {
         const t = textoCobranza(c.x, c.dias, c.saldo);
@@ -216,7 +231,7 @@ Deno.serve(async (req) => {
     const sinCorreo = [...sinCorreoMap.values()].sort((a, b) => b.vencidas - a.vencidas || b.saldo - a.saldo);
 
     const limpieza = pendientesLimpieza(ots, ocs, sinFactura, sinCorreo, cotizaciones, hoy);
-    const resumen = { hoy, cobranzaApagada, limpieza: limpieza.map((g) => ({ titulo: g.titulo, encargado: g.encargado, n: g.items.length })), pagos: pagos.length, pagosVencidos: pagos.filter((p) => (p.dias as number) < 0).length, sinFactura: sinFactura.length, cobros: cobros.length, cobrosVencidos: cobros.filter((c) => c.dias < 0).length, totalPagos: pagos.reduce((a, p) => a + p.total, 0), totalCobros: cobros.reduce((a, c) => a + c.saldo, 0), cobranzasEnviadas: enviadas.length, cobranzasFallidas: fallidas.length, clientesSinCorreo: sinCorreo.length, enviadas, fallidas, sinCorreo: sinCorreo.slice(0, 50) };
+    const resumen = { hoy, cobranzaApagada, limpieza: limpieza.map((g) => ({ titulo: g.titulo, encargado: g.encargado, n: g.items.length })), pagos: pagos.length, pagosVencidos: pagos.filter((p) => (p.dias as number) < 0).length, sinFactura: sinFactura.length, cobros: cobros.length, cobrosVencidos: cobros.filter((c) => c.dias < 0).length, totalPagos: pagos.reduce((a, p) => a + p.total, 0), totalCobros: cobros.reduce((a, c) => a + c.saldo, 0), cobranzasEnviadas: enviadas.length, cobranzasFallidas: fallidas.length, cobranzasPorRevisar: porRevisar.length, clientesSinCorreo: sinCorreo.length, enviadas, fallidas, porRevisar: porRevisar.slice(0, 80), sinCorreo: sinCorreo.slice(0, 50) };
     const hay = pagos.length + sinFactura.length + cobros.length + limpieza.length > 0;
     if (body.enviar === false || !hay) return json({ ok: true, enviado: false, ...resumen, quien: acceso.quien });
     if (!apiKey || !from || !to) return json({ ok: false, error: "Faltan los secretos RESEND_API_KEY, ALERTAS_EMAIL_FROM o ALERTAS_EMAIL_TO.", ...resumen });
@@ -233,6 +248,8 @@ Deno.serve(async (req) => {
       tabla(["OC", "Proveedor", "Emitida", "Total"], sinFactura.slice(0, 40).map((s) => `<tr><td ${td}><b>${esc(s.oc.numero)}</b></td><td ${td}>${esc(s.oc.proveedor || "—")}</td><td ${td}>${fechaCL(s.oc.fecha)} (hace ${s.dias} d)</td><td ${td}>${clp(s.total)}</td></tr>`)));
     if (cobros.length) html += seccion(`Cobros a clientes: ${cobros.length} factura(s) vencen en ${VENTANA} días o ya vencieron (${clp(resumen.totalCobros)})`, "#C5453D",
       tabla(["Factura", "Cliente", "Área", "Vencimiento", "Saldo", "Correo"], cobros.map((c) => `<tr><td ${td}><b>${esc(c.x.numero)}</b>${c.factoring ? " <span style='font-size:10px;color:#C2570B'>FACTORING</span>" : ""}</td><td ${td}>${esc(c.x.cliente || "—")}</td><td ${td}>${esc(c.area)}</td><td ${td} style="color:${col(c.dias)};font-weight:700">${fechaCL(c.x.vencimiento)} · ${txtDias(c.dias)}</td><td ${td}>${clp(c.saldo)}</td><td ${td}>${c.correo ? esc(c.correo) : "<span style='color:#C5453D'>sin correo</span>"}</td></tr>`)));
+    if (porRevisar.length) html += seccion(`Correos de cobranza para revisar y enviar hoy: ${porRevisar.length} (no se mandan solos)`, "#1F5FA8",
+      tabla(["Factura", "Cliente", "Etapa", "Saldo", "Correo del cliente"], porRevisar.slice(0, 60).map((e) => `<tr><td ${td}><b>${esc(e.numero)}</b></td><td ${td}>${esc(e.cliente || "—")}</td><td ${td}>${esc(nombreEtapa(e.etapa))}</td><td ${td}>${clp(e.saldo)}</td><td ${td}>${esc(e.correo)}</td></tr>`)) + `<div style="font-size:12px;color:#6B7280;margin-top:4px">En el ERP: Facturas › Cobranza › «Para revisar hoy». Cada uno se abre como borrador: se corrige el texto, se elige el tono y se envía.</div>`);
     if (enviadas.length || fallidas.length) html += seccion(`Cobranzas enviadas hoy a clientes: ${enviadas.length}${fallidas.length ? ` · ${fallidas.length} con error` : ""}`, "#1B6E3A",
       tabla(["Factura", "Cliente", "Etapa", "Saldo", "Correo"], [...enviadas.map((e) => `<tr><td ${td}><b>${esc(e.numero)}</b></td><td ${td}>${esc(e.cliente || "—")}</td><td ${td}>${esc(nombreEtapa(e.etapa))}</td><td ${td}>${clp(e.saldo)}</td><td ${td}>${esc(e.correo)}</td></tr>`), ...fallidas.map((f) => `<tr><td ${td}><b>${esc(f.numero)}</b></td><td ${td}>${esc(f.cliente || "—")}</td><td ${td} colspan="3" style="color:#C5453D">No se pudo enviar: ${esc(f.error)}</td></tr>`)]));
     if (enRevision.length) html += seccion(`Revisión interna: ${enRevision.length} factura(s) con ${DIAS_REVISION} días o más de atraso (ya no reciben correo automático)`, "#5B4A8A",
@@ -241,8 +258,8 @@ Deno.serve(async (req) => {
       tabla(["Cliente", "Facturas", "Vencidas", "Saldo"], sinCorreo.slice(0, 40).map((k) => `<tr><td ${td}><b>${esc(k.cliente)}</b></td><td ${td}>${k.facturas}</td><td ${td} style="color:${k.vencidas ? "#C5453D" : "#191C20"}">${k.vencidas}</td><td ${td}>${clp(k.saldo)}</td></tr>`)) + `<div style="font-size:12px;color:#6B7280;margin-top:4px">Se cargan en el ERP: Facturas › Cobranza › «Clientes sin correo» (o en Clientes y Proveedores).</div>`);
     if (limpieza.length) html += seccion(`Datos por limpiar (${limpieza.reduce((a, g) => a + g.items.length, 0)}): quién y dónde`, "#8A5A0B",
       limpieza.map((g) => `<div style="margin:8px 0 10px"><div style="font-size:13px"><b>${esc(g.titulo)}</b> (${g.items.length}) · <span style="color:#B7791F;font-weight:700">${esc(g.encargado)}</span> · <span style="color:#6B7280">${esc(g.donde)}</span></div><div style="font-size:12px;color:#374151;margin-top:3px">${g.items.slice(0, 12).map(esc).join(" &nbsp;|&nbsp; ")}${g.items.length > 12 ? ` &nbsp;|&nbsp; <i>y ${g.items.length - 12} más (se ven en el ERP)</i>` : ""}</div></div>`).join(""));
-    html += `<div style="margin-top:18px;font-size:11px;color:#8A939E">Se revisa cada mañana. Cobranza automática${cobranzaApagada ? " (APAGADA por el secreto COBRANZA_AUTO)" : ""}: correo amable al día 1, reiteración al día 7, correo formal al día ${DIAS_FORMAL} y revisión interna desde el día ${DIAS_REVISION}; cada etapa se manda una sola vez. En el ERP: Proveedores y Pagos › Resumen, Órdenes de Compra (columna Factura) y Facturas › Cobranza.</div></div>`;
-    const asunto = `[ERP Serein] ${resumen.pagosVencidos + resumen.cobrosVencidos > 0 ? "VENCIDOS · " : ""}${pagos.length} pago(s), ${cobros.length} cobro(s), ${enviadas.length} cobranza(s) enviada(s), ${sinFactura.length} OC sin factura · ${fechaCL(hoy)}`;
+    html += `<div style="margin-top:18px;font-size:11px;color:#8A939E">Se revisa cada mañana. Calendario de cobranza: correo amable al día 1, reiteración al día 7, correo formal al día ${DIAS_FORMAL} y revisión interna desde el día ${DIAS_REVISION}; cada etapa se propone una sola vez. ${cobranzaApagada ? "Ningún correo se manda solo al cliente: la administración los revisa y envía desde el ERP." : "Envío automático ENCENDIDO (secreto COBRANZA_AUTO=on)."} En el ERP: Proveedores y Pagos › Resumen, Órdenes de Compra (columna Factura) y Facturas › Cobranza.</div></div>`;
+    const asunto = `[ERP Serein] ${resumen.pagosVencidos + resumen.cobrosVencidos > 0 ? "VENCIDOS · " : ""}${pagos.length} pago(s), ${cobros.length} cobro(s), ${porRevisar.length} cobranza(s) por revisar${enviadas.length ? `, ${enviadas.length} enviada(s)` : ""}, ${sinFactura.length} OC sin factura · ${fechaCL(hoy)}`;
     const res = await fetch("https://api.resend.com/emails", { method: "POST", headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" }, body: JSON.stringify({ from, to: to.split(",").map((s) => s.trim()).filter(Boolean), subject: asunto, html }) });
     if (!res.ok) return json({ ok: false, error: "Resend respondió " + res.status + ": " + (await res.text()).slice(0, 200), ...resumen });
     return json({ ok: true, enviado: true, ...resumen, quien: acceso.quien });
