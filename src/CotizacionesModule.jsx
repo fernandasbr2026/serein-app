@@ -711,6 +711,7 @@ function FormCotizacion({ esEdicion = false, inicial, onGuardar, onCancelar, cli
           <span style={{ fontSize: 11.5, fontWeight: 400, color: C.gris }}>{cliNuevo ? 'Cliente nuevo: ' : ''}correo al día {plazos.correo} · mensaje de cierre con 3 opciones al día {plazos.whatsapp} · «Sin respuesta» al día 21</span>
         </label>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 8, marginTop: 8 }}>
+          <label style={lab}>Persona que cotiza (a quien se le escribe)<input style={inp} value={f.atencion || ''} onChange={e => set('atencion', e.target.value)} placeholder="Si queda vacío, se usa el nombre de la empresa" /></label>
           <label style={lab}>Correo del cliente {f.seguimiento ? '*' : ''}<input type="email" style={{ ...inp, borderColor: f.seguimiento && !correoValido(f.correoCliente) ? C.rojo : '#DFE4EA' }} value={f.correoCliente || ''} onChange={e => set('correoCliente', e.target.value)} placeholder="nombre@empresa.cl" /></label>
           <label style={lab}>WhatsApp del cliente {f.seguimiento ? '*' : ''}<input style={{ ...inp, borderColor: f.seguimiento && !normTel(f.wspTelefono) ? C.rojo : '#DFE4EA' }} value={f.wspTelefono || ''} onChange={e => set('wspTelefono', e.target.value)} onBlur={e => { const d = normTel(e.target.value); if (d) set('wspTelefono', d) }} placeholder="9 1234 5678" /></label>
           <label style={lab}>Días para el correo<input type="number" min="1" style={inp} value={f.segPlazoCorreo || ''} onChange={e => set('segPlazoCorreo', e.target.value)} placeholder={String(plazos.correo)} /></label>
@@ -1067,7 +1068,7 @@ export default function CotizacionesModule({ cotizaciones = [], setCotizaciones 
         setCotizaciones(nuevo)
         avisarSiFallaSubida()
         // Correo y WhatsApp quedan en la ficha del cliente para no volver a escribirlos.
-        if (cotFinal.correoCliente || cotFinal.wspTelefono) { try { onUpdateCliente({ nombre: cotFinal.cliente, rut: cotFinal.rut, correo: cotFinal.correoCliente, telefono: cotFinal.wspTelefono }) } catch (e) {} }
+        if (cotFinal.correoCliente || cotFinal.wspTelefono || cotFinal.atencion) { try { onUpdateCliente({ nombre: cotFinal.cliente, rut: cotFinal.rut, correo: cotFinal.correoCliente, telefono: cotFinal.wspTelefono, contacto: cotFinal.atencion }) } catch (e) {} }
         // Nació desde un chat de WhatsApp: deja el folio anotado en la conversación (CRM › WhatsApp).
         if (!existe && cotFinal.wspTelefono) supabase.functions.invoke('whatsapp-bot', { body: { accion: 'cotizacion', telefono: cotFinal.wspTelefono, folio: cotFinal.folio } }).catch(() => null)
       } catch (e) {

@@ -32,7 +32,7 @@ export function validarSeguimiento(f) {
 }
 
 // Toma el correo y el teléfono de la ficha del cliente si la cotización aún no los tiene.
-export const datosClienteParaCot = (cli, f) => ({ correoCliente: f.correoCliente || (cli && cli.correo) || '', wspTelefono: f.wspTelefono || normTel(cli && cli.telefono) || '' })
+export const datosClienteParaCot = (cli, f) => ({ correoCliente: f.correoCliente || (cli && cli.correo) || '', wspTelefono: f.wspTelefono || normTel(cli && cli.telefono) || '', atencion: f.atencion || (cli && cli.contacto) || '' })
 
 // Filas de cotizaciones_seguimiento agrupadas por cotización + las que el ERP todavía no aplicó.
 export async function cargarSeguimientos() {
