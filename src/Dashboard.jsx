@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect, useRef, lazy, Suspense } from 'react'
+import { signoLibro, esFichaNC, esFacturaCobrada, foliosNCAplicados, netoVentaDe, brutoVentaDe, netoVentaLista } from './notasCredito.js'
 const SEREIN_AI_ACTIVO = true
 import { LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from 'recharts'
 import { LogOut, TrendingUp, Wallet, AlertTriangle, Landmark, User } from 'lucide-react'
@@ -649,7 +650,7 @@ export default function Dashboard({ perfil, email, onLogout }) {
       const fac = facturas || {}
       const fijoDe = a => gastos.filter(g => g.tipo === 'fijo' && g.estado !== 'Anulado').reduce((s, g) => { const dd = (g.dist || []).find(x => x.area === a); return s + netoEf(g, fin.ufValor) * ((dd && dd.pct) || 0) / 100 }, 0)
       const compraDe = a => (lc || []).reduce((s, r) => { const ar = asig[r.id] || []; return ar.includes(a) ? s + (r.neto || 0) / ar.length : s }, 0)
-      const ventaDe = a => ((fac[a]) || []).reduce((s, f) => s + (f.neto || 0), 0)
+      const ventaDe = a => netoVentaLista(fac[a] || [])
       const rows = AR.map(a => { const fj = fijoDe(a), cp = compraDe(a), vt = ventaDe(a); return { a, fj, cp, vt, ut: vt - fj - cp } })
       const tot = rows.reduce((t, r) => ({ fj: t.fj + r.fj, cp: t.cp + r.cp, vt: t.vt + r.vt, ut: t.ut + r.ut }), { fj: 0, cp: 0, vt: 0, ut: 0 })
       setCostosArea({ rows, tot })
@@ -659,14 +660,15 @@ export default function Dashboard({ perfil, email, onLogout }) {
 
   // ----- Consolidado y áreas: suman desde las FACTURAS consolidadas (Venta Neta) -----
   const areasFact = ['Santa Rosa', 'Istria', 'Proyectos']
-  const facNeto = a => (facturas[a] || []).filter(x => x.estado !== 'Anulada').reduce((s, x) => s + (x.neto || 0), 0)
-  const facCobN = a => (facturas[a] || []).filter(x => x.estado === 'Pagado' || x.estado === 'Factoring' || /factor/i.test(x.medioPago || '')).reduce((s, x) => s + (x.neto || 0), 0)
-  const facCount = a => (facturas[a] || []).length
+  // Las notas de crédito rebajan a su factura una sola vez (ver notasCredito.js): ni se suman como venta ni se restan dos veces
+  const facNeto = a => netoVentaLista(facturas[a] || [])
+  const facCobN = a => { const l = facturas[a] || []; const ap = foliosNCAplicados(l); return l.filter(esFacturaCobrada).reduce((s, x) => s + netoVentaDe(x, ap), 0) }
+  const facCount = a => (facturas[a] || []).filter(x => !esFichaNC(x)).length
   const esTODAS = esGerencia && areaSel === 'TODAS'
   const esAreaFact = areasFact.includes(areaSel)
   let kVenta = esTODAS ? areasFact.reduce((s, a) => s + facNeto(a), 0) : (esAreaFact ? facNeto(areaSel) : vista.venta)
   const _lvR = libroVentasDb || []
-  const _sgnR = r => (String(r.document_type || '').trim() === '61' ? -1 : 1)
+  const _sgnR = signoLibro
   let kVentaLibroBruto = 0, kNFactLibro = 0, _kvLibro = 0
   for (const _r of _lvR) { if (_r.oculto) continue; const _g = _sgnR(_r); _kvLibro += _g * (Number(_r.neto) || 0); kVentaLibroBruto += _g * ((Number(_r.total) || 0) || ((Number(_r.neto) || 0) + (Number(_r.iva) || 0))); kNFactLibro++ }
   if (_lvR.length) kVenta = _kvLibro
@@ -697,7 +699,8 @@ export default function Dashboard({ perfil, email, onLogout }) {
   // las facturas reales del area.
   const topClientesLive = (() => {
     const mapa = {}
-    for (const f of (facturas[areaSel] || [])) { const k = (f.cliente || '-').toString().trim(); mapa[k] = (mapa[k] || 0) + (f.neto || 0) }
+    const apTop = foliosNCAplicados(facturas[areaSel] || [])
+    for (const f of (facturas[areaSel] || [])) { const k = (f.cliente || '-').toString().trim(); mapa[k] = (mapa[k] || 0) + netoVentaDe(f, apTop) }
     return Object.entries(mapa).map(([cliente, venta]) => ({ cliente, venta })).sort((a, b) => b.venta - a.venta).slice(0, 5)
   })()
 
@@ -835,8 +838,9 @@ export default function Dashboard({ perfil, email, onLogout }) {
     const nMeses = meses.length || 1
     const facsArea = facturas[a] || []
     const facsPeriodo = facsArea.filter(f => meses.includes((f.fecha_emision || '').slice(0, 7)) && f.estado !== 'Anulada')
-    const ventaNetaTot = facsPeriodo.reduce((s, f) => s + (f.neto || 0), 0)
-    const ventaBrutaTot = facsPeriodo.reduce((s, f) => s + montoFacturaDe(f), 0)
+    const apPer = foliosNCAplicados(facsArea)
+    const ventaNetaTot = facsPeriodo.reduce((s, f) => s + netoVentaDe(f, apPer), 0)
+    const ventaBrutaTot = facsPeriodo.reduce((s, f) => s + brutoVentaDe(f, apPer, montoFacturaDe), 0)
     const saldoTot = facsPeriodo.reduce((acc, f) => { const s = saldoPendienteDe(f); return { neto: acc.neto + s.neto, bruto: acc.bruto + s.bruto } }, { neto: 0, bruto: 0 })
     const porPercibirNeto = Math.max(0, saldoTot.neto), porPercibirBruto = Math.max(0, saldoTot.bruto)
     const cobradoNeto = Math.max(0, ventaNetaTot - porPercibirNeto), cobradoBruto = Math.max(0, ventaBrutaTot - porPercibirBruto)
@@ -863,8 +867,8 @@ export default function Dashboard({ perfil, email, onLogout }) {
     const porMes = meses.map(mk => {
       const [y, m] = mk.split('-')
       const fMes = facsArea.filter(f => (f.fecha_emision || '').slice(0, 7) === mk && f.estado !== 'Anulada')
-      const neta = fMes.reduce((s, f) => s + (f.neto || 0), 0)
-      const bruta = fMes.reduce((s, f) => s + montoFacturaDe(f), 0)
+      const neta = fMes.reduce((s, f) => s + netoVentaDe(f, apPer), 0)
+      const bruta = fMes.reduce((s, f) => s + brutoVentaDe(f, apPer, montoFacturaDe), 0)
       return { mesKey: mk, mes: NOMBRES_MES[Number(m) - 1] + ' ' + y.slice(2), neta, bruta }
     })
     return { meses, nMeses, ventaNetaTot, ventaBrutaTot, cobradoNeto, cobradoBruto, porPercibirNeto, porPercibirBruto, fijosProm, varProm, ventaNetaProm, ventaBrutaProm, hayDatos, pctCostoVariable, margenContribucion, equilibrioNeto, equilibrioBruto, cumplimientoPct, resultadoEstimado, diferenciaEquilibrio, semaforo, sinClasificar, porMes }

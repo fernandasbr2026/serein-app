@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState, useRef} from 'react'
+import { esNotaCreditoLibro } from './notasCredito.js'
 import * as XLSX from 'xlsx'
 import { supabase } from './supabase.js'
 import { marcaAutomatica, facturasDeOC, otDeOC } from './ocAuto.js'
@@ -147,7 +148,7 @@ export default function CorreosModule({ esGerencia = true, ots = [], proyectos =
   // ¿La OC del cliente ya se facturó? Se guarda en el documento (facturada, factura_folio, factura_fecha) y,
   // si aún no se marcó, se busca sola en el Libro de Ventas una factura del mismo RUT con el mismo monto.
   const [ventas, setVentas] = useState([])
-  useEffect(() => { supabase.from('libro_ventas').select('id,document_number,client_rut,client_name,neto,total,emission_date,document_type,oculto,oc').then(({ data }) => { if (data) setVentas(data.filter(v => !v.oculto && String(v.document_type || '') !== '61')) }).catch(() => {}) }, [])
+  useEffect(() => { supabase.from('libro_ventas').select('id,document_number,client_rut,client_name,neto,total,emission_date,document_type,oculto,oc').then(({ data }) => { if (data) setVentas(data.filter(v => !v.oculto && !esNotaCreditoLibro(v))) }).catch(() => {}) }, [])
   const rutDocFact = r => String(r || '').replace(/[.\s-]/g, '').toUpperCase()
   const ventaSugerida = d => {
     const rut = rutDocFact(d.rut_cliente); if (!rut) return null

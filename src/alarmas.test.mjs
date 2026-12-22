@@ -46,19 +46,19 @@ test('cobros por vencer: saldo pendiente, ventana de 15 días, factoring incluid
   assert.equal(saldoCobroDe(facturas.Istria[4]), 0)
 })
 
-test('texto de la cobranza por etapa', () => {
+test('texto de la cobranza por etapa (textos de Fernanda, 2026-12-22)', () => {
   const t = textoAvisoCobro(facturas.Istria[0], { hoy: HOY })
-  assert.equal(t.etapa, 'por_vencer'); assert.match(t.asunto, /Factura N° 1001 vence el 20\/12\/2026/)
-  assert.match(t.cuerpo, /vence el 20\/12\/2026 \(en 3 días\)/); assert.match(t.cuerpo, /\$1\.190\.000/); assert.match(t.cuerpo, /OC 4500/); assert.match(t.cuerpo, /comprobante de pago/)
+  assert.equal(t.etapa, 'por_vencer'); assert.equal(t.tono, 'amable'); assert.match(t.asunto, /Programación de pago · Factura N° 1001/)
+  assert.match(t.cuerpo, /vence el 20\/12\/2026/); assert.match(t.cuerpo, /\$1\.190\.000/); assert.match(t.cuerpo, /OC 4500/)
   const v = textoAvisoCobro(facturas.Istria[1], { hoy: HOY })
-  assert.equal(v.etapa, 'boletin'); assert.match(v.asunto, /Boletín Comercial/); assert.match(v.cuerpo, /16 días de atraso/); assert.match(v.cuerpo, /cedida a factoring/)
-  assert.ok(!/Datos para transferencia/.test(v.cuerpo), 'factoring: sin datos de pago de Serein')
+  assert.equal(v.etapa, 'boletin'); assert.equal(v.tono, 'formal'); assert.match(v.asunto, /Saldo vencido/); assert.match(v.cuerpo, /16 días de atraso/); assert.match(v.cuerpo, /cedida a factoring/)
   const base = { ...facturas.Istria[1], estado: 'Emitida', vencimiento: '2026-12-14' } // 3 días de atraso
   const p1 = textoAvisoCobro(base, { hoy: HOY })
-  assert.equal(p1.etapa, 'vencida'); assert.match(p1.asunto, /solicitud de fecha de pago/); assert.match(p1.cuerpo, /fecha en que se realizará el pago/); assert.match(p1.cuerpo, /15 días desde el vencimiento, la factura será informada en el Boletín Comercial/); assert.match(p1.cuerpo, /Datos para transferencia/)
+  assert.equal(p1.etapa, 'vencida'); assert.equal(p1.tono, 'amable'); assert.match(p1.asunto, /Programación de pago/)
   const p2 = textoAvisoCobro({ ...base, vencimiento: '2026-12-07' }, { hoy: HOY }) // 10 días
-  assert.equal(p2.etapa, 'segundo'); assert.match(p2.asunto, /Segundo aviso/); assert.match(p2.cuerpo, /Quedan 5 días/)
-  assert.equal(etapaCobranza(-15), 'boletin'); assert.equal(etapaCobranza(-8), 'segundo'); assert.equal(etapaCobranza(-1), 'vencida'); assert.equal(etapaCobranza(0), 'por_vencer')
+  assert.equal(p2.etapa, 'segundo'); assert.match(p2.asunto, /Reiteración: programación de pago/)
+  assert.equal(textoAvisoCobro(base, { hoy: HOY, tono: 'formal' }).tono, 'formal')
+  assert.equal(etapaCobranza(-15), 'boletin'); assert.equal(etapaCobranza(-8), 'segundo'); assert.equal(etapaCobranza(-1), 'vencida'); assert.equal(etapaCobranza(0), 'por_vencer'); assert.equal(etapaCobranza(-21), 'revision')
 })
 
 test('clientes sin correo', () => {

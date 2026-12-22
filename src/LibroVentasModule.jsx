@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState, useRef } from 'react'
+import { esNotaCreditoLibro, signoLibro } from './notasCredito.js'
 import * as XLSX from 'xlsx'
 import { supabase } from './supabase.js'
 import { pushState, registrarFacturasEliminadas, quitarFacturasEliminadas } from './sync.js'
@@ -167,14 +168,14 @@ export default function LibroVentasModule({ ots = [], proyectos = [], facturas =
 
   // ---------- Sincronizacion automatica hacia las fichas (via Facturas del area) ----------
   // Notas de credito (tipo 61): restan de la venta
-  const esNC = r => String(r.document_type || '').trim() === '61'
+  const esNC = esNotaCreditoLibro   // '61', '(61) Nota de Crédito…', 'NC': ver notasCredito.js
   const sgn = r => esNC(r) ? -1 : 1
   // Notas de crédito que rebajan una factura: mismo folio y, si ambos traen RUT, mismo cliente.
   const mismaFactura = (n, f) => !esNC(f) && String(f.document_number || '').trim() === String(n.anula_folio || '').trim() && (!n.client_rut || !f.client_rut || n.client_rut === f.client_rut)
   const vigente = n => esNC(n) && !n.oculto && n.estado_pago !== 'Anulada' && String(n.anula_folio || '').trim()
   const ncsDe = f => todas.filter(n => vigente(n) && mismaFactura(n, f))
   const ncAplicadasDe = f => esNC(f) ? [] : ncsDe(f).map(n => ({ folio: String(n.document_number || ''), neto: Math.round(Number(n.neto) || 0), bruto: Math.round(Number(n.total) || 0) }))
-  const fichaDe = r => ({ id: 'lv' + r.id, libroId: 'LV' + r.id, origen: 'libroVentas', numero: String(r.document_number || ''), cliente: r.client_name || '', ot: String(r.ot_id || ''), oc: r.oc || '', nv: r.nv || '', cc: r.cc_ot || '', fecha_emision: r.emission_date || '', vencimiento: r.vencimiento || '', neto: sgn(r) * Math.round(Number(r.neto) || 0), monto: sgn(r) * Math.round(Number(r.total) || 0), estado: r.estado_pago || 'Pendiente', fecha_pago: r.fecha_pago || '', banco: r.banco || '', medioPago: r.medio_pago || '', numeroCheque: r.numero_cheque || '', factoringId: r.factoring_id || '', dias: r.dias || 30, diasMora: r.dias_mora || 0, comentarios: 'Importada del Libro de Ventas', vendedor: 'General', ncAplicadas: ncAplicadasDe(r) })
+  const fichaDe = r => ({ id: 'lv' + r.id, libroId: 'LV' + r.id, origen: 'libroVentas', numero: String(r.document_number || ''), cliente: r.client_name || '', ot: String(r.ot_id || ''), oc: r.oc || '', nv: r.nv || '', cc: r.cc_ot || '', fecha_emision: r.emission_date || '', vencimiento: r.vencimiento || '', neto: sgn(r) * Math.round(Number(r.neto) || 0), monto: sgn(r) * Math.round(Number(r.total) || 0), estado: r.estado_pago || 'Pendiente', fecha_pago: r.fecha_pago || '', banco: r.banco || '', medioPago: r.medio_pago || '', numeroCheque: r.numero_cheque || '', factoringId: r.factoring_id || '', dias: r.dias || 30, diasMora: r.dias_mora || 0, comentarios: 'Importada del Libro de Ventas', vendedor: 'General', ncAplicadas: ncAplicadasDe(r), tipoDoc: esNC(r) ? '61' : '33', notaCredito: esNC(r), anulaFolio: esNC(r) ? String(r.anula_folio || '') : '' })
   const vaAFacturas = r => !!r.area && !r.oculto && r.estado_pago !== 'Anulada'
 
   // Copia una o varias filas del libro hacia Facturas de una sola vez (cada llamada reescribe

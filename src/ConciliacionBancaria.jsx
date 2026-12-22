@@ -3,6 +3,7 @@
 // de compra y cada abono con facturas de venta; al conciliar, marca las facturas
 // pagadas (o abonadas en parte) en los libros y deja el movimiento con candado.
 import { useEffect, useMemo, useState } from 'react'
+import { esNotaCreditoLibro } from './notasCredito.js'
 import { supabase } from './supabase.js'
 import { pullState, pushState } from './sync.js'
 import { SEREIN } from './theme-serein.js'
@@ -20,8 +21,8 @@ const seg = (on) => ({ padding: '5px 12px', fontSize: 12, fontWeight: 600, curso
 
 const Banco = ({ nombre }) => <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 10, border: '1px solid ' + C.border, background: '#fff', whiteSpace: 'nowrap' }}><i style={{ width: 8, height: 8, borderRadius: 4, background: BANCO_COLOR[nombre] || '#6B6F75' }} />{String(nombre || '').replace('Banco de ', '')}</span>
 
-const docCompra = r => ({ id: r.id, tipo: 'compra', folio: String(r.document_number || ''), rut: r.provider_rut || '', nombre: r.provider_name || '', fecha: r.emission_date || '', total: Math.round(Number(r.document_total) || 0), abonado: Math.round(Number(r.abonado) || 0), estado: r.estado_pago || 'Pendiente', factoring: r.estado_pago === 'Factoring', ot: r.ot_id || '', cc: r.cc_ot || '', reparto: r.reparto, nc: String(r.document_type || '').trim() === '61', _r: r })
-const docVenta = r => ({ id: r.id, tipo: 'venta', folio: String(r.document_number || ''), rut: r.client_rut || '', nombre: r.client_name || '', fecha: r.emission_date || '', total: Math.round(Number(r.total) || 0), abonado: Math.round(Number(r.abonado) || 0), estado: r.estado_pago || 'Pendiente', factoring: r.estado_pago === 'Factoring', ot: r.ot_id || '', vence: r.vencimiento || '', nc: String(r.document_type || '').trim() === '61', _r: r })
+const docCompra = r => ({ id: r.id, tipo: 'compra', folio: String(r.document_number || ''), rut: r.provider_rut || '', nombre: r.provider_name || '', fecha: r.emission_date || '', total: Math.round(Number(r.document_total) || 0), abonado: Math.round(Number(r.abonado) || 0), estado: r.estado_pago || 'Pendiente', factoring: r.estado_pago === 'Factoring', ot: r.ot_id || '', cc: r.cc_ot || '', reparto: r.reparto, nc: esNotaCreditoLibro(r), _r: r })
+const docVenta = r => ({ id: r.id, tipo: 'venta', folio: String(r.document_number || ''), rut: r.client_rut || '', nombre: r.client_name || '', fecha: r.emission_date || '', total: Math.round(Number(r.total) || 0), abonado: Math.round(Number(r.abonado) || 0), estado: r.estado_pago || 'Pendiente', factoring: r.estado_pago === 'Factoring', ot: r.ot_id || '', vence: r.vencimiento || '', nc: esNotaCreditoLibro(r), _r: r })
 
 export default function ConciliacionBancaria({ movimientos = [], setMovimientos = () => {}, pp = null, proyectos = null, setProyectos = null, usuarioEmail = '' }) {
   const [compras, setCompras] = useState([])

@@ -7,7 +7,7 @@
 //    cliente por correo (función aviso-cobro-cliente), WhatsApp o copiando el texto.
 // ============================================================
 import React, { useEffect, useState } from 'react'
-import { AlertTriangle, Mail, MessageCircle, Copy, Send, Save, ListChecks, ChevronDown, ChevronUp } from 'lucide-react'
+import { AlertTriangle, Mail, MessageCircle, Copy, Send, Save, ListChecks, ChevronDown, ChevronUp, Search } from 'lucide-react'
 import { SEREIN } from './theme-serein.js'
 import { supabase } from './supabase.js'
 import { resumenAlarmas, pagosProveedorPorVencer, ocsSinFacturaProveedor, cobrosPorVencer, textoAvisoCobro, VENTANA_DIAS, etapaCobranza, nombreEtapaCobranza, clientesSinCorreo, correoDeCliente, DIAS_BOLETIN, pendientesLimpieza } from './alarmas.js'
@@ -204,6 +204,15 @@ export function CobrosPorVencer({ lista = [], area, clientes = [], onAviso = () 
     setEnviando(null)
   }
   const vencidas = cobros.filter(c => c.dias < 0)
+  // Buscador por cliente (Fernanda, 2026-12-22: «para no tener que subir y bajar para encontrar a uno»).
+  // Filtra solo la tabla; los contadores del título y «Para revisar hoy» siguen siendo de todas.
+  const [buscaCli, setBuscaCli] = useState('')
+  const normB = t => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim()
+  const visibles = cobros.filter(c => !normB(buscaCli) || normB(c.factura.cliente).includes(normB(buscaCli)) || String(c.factura.numero || '').includes(buscaCli.trim()))
+  const saldoVisible = visibles.reduce((a, c) => a + c.saldo, 0)
+  const porCliente = {}
+  cobros.forEach(c => { const n = String(c.factura.cliente || '').trim(); if (!n) return; porCliente[n] = porCliente[n] || { n, saldo: 0, facturas: 0, vencidas: 0 }; porCliente[n].saldo += c.saldo; porCliente[n].facturas++; if (c.dias < 0) porCliente[n].vencidas++ })
+  const clientesCobro = Object.values(porCliente).sort((a, b) => b.saldo - a.saldo)
   const hoy = hoyISO()
   const paraTodas = vencidas.filter(c => correoDeCliente(clientes, c.factura.cliente) && !(ultimoDe(c) && ultimoDe(c).fecha === hoy))
   // «Para revisar hoy» (Fernanda, 2026-12-22: quiere ver cada correo antes de que salga): facturas vencidas
@@ -290,11 +299,28 @@ export function CobrosPorVencer({ lista = [], area, clientes = [], onAviso = () 
               </div>
             </div>
           )}
+          {cobros.length > 0 && (
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 8, padding: '8px 10px', background: '#F6F7F9', border: '1px solid #E4E8ED' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 5, border: '1px solid #DFE4EA', background: '#fff', padding: '4px 8px' }}><Search size={13} color={C.gris} />
+                <input list="dl-cobro-clientes" value={buscaCli} onChange={e => setBuscaCli(e.target.value)} placeholder="Buscar cliente o N° de factura…" aria-label="Buscar cliente" style={{ border: 'none', outline: 'none', fontSize: 12.5, width: 230, background: 'transparent' }} />
+                {buscaCli && <button type="button" onClick={() => setBuscaCli('')} title="Ver todas" style={{ border: 'none', background: 'none', cursor: 'pointer', color: C.gris, fontSize: 14, lineHeight: 1, padding: 0 }}>×</button>}
+              </label>
+              <datalist id="dl-cobro-clientes">{clientesCobro.map(k => <option key={k.n} value={k.n} />)}</datalist>
+              <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                {clientesCobro.slice(0, 10).map(k => { const act = normB(k.n) === normB(buscaCli); return (
+                  <button key={k.n} type="button" onClick={() => setBuscaCli(act ? '' : k.n)} title={`${k.facturas} factura${k.facturas === 1 ? '' : 's'} · ${k.vencidas} vencida${k.vencidas === 1 ? '' : 's'} · saldo ${clp(k.saldo)}`} style={btn(act ? { background: C.carbon, color: '#fff', border: 'none' } : { background: '#fff' })}>
+                    {k.n.length > 24 ? k.n.slice(0, 22) + '…' : k.n}<span style={{ marginLeft: 5, fontSize: 10.5, fontWeight: 700, color: act ? '#fff' : (k.vencidas ? C.rojo : C.gris) }}>{k.facturas}</span>
+                  </button>) })}
+              </div>
+              {buscaCli && <span style={{ fontSize: 12, color: C.gris, marginLeft: 'auto' }}>{visibles.length} factura{visibles.length === 1 ? '' : 's'} · saldo <b style={{ color: C.carbon }}>{clp(saldoVisible)}</b></span>}
+            </div>
+          )}
           <div style={{ overflowX: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
               <thead><tr style={{ borderBottom: '1px solid #E4E8ED' }}>{['Factura', 'Cliente', 'OT / OC', 'Vence', 'Saldo', 'Etapa', 'Último aviso', 'Cobranza'].map(h => <th key={h} style={{ textAlign: 'left', padding: '5px 6px', fontSize: 10.5, color: C.gris, textTransform: 'uppercase', whiteSpace: 'nowrap' }}>{h}</th>)}</tr></thead>
               <tbody>
-                {cobros.map(c => {
+                {visibles.length === 0 && buscaCli && <tr><td colSpan={8} style={{ padding: 12, textAlign: 'center', color: C.gris }}>Ningún cliente ni factura coincide con «{buscaCli}».</td></tr>}
+                {visibles.map(c => {
                   const x = c.factura
                   const et = etapaCobranza(c.dias)
                   const u = ultimoDe(c)
