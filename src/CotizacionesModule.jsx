@@ -28,11 +28,13 @@ import { COTIZADOR_SEED } from './cotizador-data.js'
 import { calcCapa, dftTotal, calcCubicacion, milsAMicras, buscarProducto, fmtDec, CRITERIOS_M2, criterioPorDefecto, m2DeFila, cifrasNoRespaldadas } from './ofertaCalc.js'
 import { supabase } from './supabase.js'
 import { fileToBase64, generarPdfProtocoloBlob, blobToBase64 } from './protocolo-pdf.js'
+import { normTel, correoValido, telBonito, esClienteNuevoEn, plazosDe, validarSeguimiento, datosClienteParaCot, cargarSeguimientos, marcarAplicados, cambiosDePendientes, resumenSeguimiento, TEXTO_RESPUESTA, ESTADOS_SEG_ABIERTOS } from './seguimientoCot.js'
 // Catálogo de productos/esquemas (el mismo que edita Cotizador → Parámetros).
 function leerCatalogo() { try { const o = JSON.parse(localStorage.getItem('cotizador_params_v1') || 'null'); if (o && o.productos) return o } catch (e) {} return COTIZADOR_SEED }
 const AREAS = ['Santa Rosa', 'Istria', 'Proyectos']
-const ESTADOS_COT = ['Alta probabilidad de cierre', 'Baja probabilidad de cierre', 'Aprobada', 'Rechazada', 'Otro']
-const colorEstadoCot = e => ({ 'Aprobada': [SEREIN.greenSoft, C.verde], 'Rechazada': [SEREIN.redSoft, C.rojo], 'Alta probabilidad de cierre': [SEREIN.blueSoft, SEREIN.blue], 'Baja probabilidad de cierre': [SEREIN.orangeSoft, SEREIN.orangeDark], 'Otro': [SEREIN.fog2, C.gris] }[e] || [SEREIN.fog2, C.gris])
+// «Sin respuesta»: lo pone el seguimiento automático a los 21 días sin noticias del cliente (seguimientoCot.js).
+const ESTADOS_COT = ['Alta probabilidad de cierre', 'Baja probabilidad de cierre', 'Aprobada', 'Rechazada', 'Sin respuesta', 'Otro']
+const colorEstadoCot = e => ({ 'Aprobada': [SEREIN.greenSoft, C.verde], 'Rechazada': [SEREIN.redSoft, C.rojo], 'Alta probabilidad de cierre': [SEREIN.blueSoft, SEREIN.blue], 'Baja probabilidad de cierre': [SEREIN.orangeSoft, SEREIN.orangeDark], 'Sin respuesta': ['#EEE9F7', '#5B4A8A'], 'Otro': [SEREIN.fog2, C.gris] }[e] || [SEREIN.fog2, C.gris])
 
 // Datos de la empresa (encabezado del documento)
 // telefono: numero oficial de la empresa (mismo WhatsApp del sitio web) —
@@ -491,7 +493,7 @@ export function descargarOTDesdeOT(ot) { imprimir(htmlOTDoc(ot)) }
 // Cotización vacía nueva
 const hoy = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0') }
 function nuevaCot(folio) {
-  return { id: 'cot' + Date.now(), folio: String(folio || ''), fecha: hoy(), vencimiento: hoy(), area: 'Santa Rosa', cliente: '', rut: '', giro: '', ciudad: '', comuna: '', direccion: '', condicionPago: 'CONTADO', vendedor: 'Venta general', comentario: '', estado: 'Alta probabilidad de cierre', estadoOtro: '', proveedorPintura: '', items: [{ codigo: 'SPP', detalle: 'SERVICIO GRANALLADO Y PINTURA EN PLANTA', cant: '', unidad: 'UN', pUnitario: '', descuento: '', descDetallada: '', comentario: '' }] }
+  return { id: 'cot' + Date.now(), folio: String(folio || ''), fecha: hoy(), vencimiento: hoy(), area: 'Santa Rosa', cliente: '', rut: '', giro: '', ciudad: '', comuna: '', direccion: '', condicionPago: 'CONTADO', vendedor: 'Venta general', comentario: '', estado: 'Alta probabilidad de cierre', estadoOtro: '', proveedorPintura: '', seguimiento: true, correoCliente: '', wspTelefono: '', segPlazoCorreo: '', segPlazoWsp: '', items: [{ codigo: 'SPP', detalle: 'SERVICIO GRANALLADO Y PINTURA EN PLANTA', cant: '', unidad: 'UN', pUnitario: '', descuento: '', descDetallada: '', comentario: '' }] }
 }
 
 // Mini panel para añadir un cliente nuevo a la lista maestra
@@ -516,14 +518,17 @@ function MiniAddCliente({ nombreInicial, onAdd, onCancel }) {
   )
 }
 
-function FormCotizacion({ esEdicion = false, inicial, onGuardar, onCancelar, clientes = [], onAddCliente = () => {} }) {
+function FormCotizacion({ esEdicion = false, inicial, onGuardar, onCancelar, clientes = [], onAddCliente = () => {}, cotizaciones = [] }) {
   const [f, setF] = useState(inicial)
+  const cliNuevo = esClienteNuevoEn(cotizaciones, f.cliente, f.id)
+  const plazos = plazosDe(f, cliNuevo)
   const [addCli, setAddCli] = useState(false)
   const set = (k, v) => setF({ ...f, [k]: v })
   const _n = s => (s || '').trim().toLowerCase()
   const aplicarCliente = nombre => {
     const cli = (clientes || []).find(x => _n(x.nombre) === _n(nombre))
-    if (cli) setF(prev => ({ ...prev, cliente: cli.nombre, rut: cli.rut || prev.rut, giro: cli.giro || prev.giro, direccion: cli.direccion || prev.direccion, comuna: cli.comuna || prev.comuna }))
+    // Correo y WhatsApp salen de la ficha del cliente (se guardaron la primera vez que se le cotizó con seguimiento).
+    if (cli) setF(prev => ({ ...prev, cliente: cli.nombre, rut: cli.rut || prev.rut, giro: cli.giro || prev.giro, direccion: cli.direccion || prev.direccion, comuna: cli.comuna || prev.comuna, ...datosClienteParaCot(cli, prev) }))
     else setF(prev => ({ ...prev, cliente: nombre }))
   }
   const setItem = (i, k, v) => setF({ ...f, items: f.items.map((it, j) => j === i ? { ...it, [k]: v } : it) })
@@ -696,6 +701,22 @@ function FormCotizacion({ esEdicion = false, inicial, onGuardar, onCancelar, cli
         <label style={lab}>Fecha documento<input type="date" style={inp} value={f.fecha} onChange={e => set('fecha', e.target.value)} /></label>
         <label style={lab}>Fecha vencimiento<input type="date" style={inp} value={f.vencimiento} onChange={e => set('vencimiento', e.target.value)} /></label>
         <label style={{ ...lab, gridColumn: '1 / -1' }}>Proveedor de pintura (para la OC)<input list="dl-cot-provpint" style={inp} value={f.proveedorPintura || ''} onChange={e => set('proveedorPintura', e.target.value)} placeholder="Escribe o elige un proveedor de pintura" /><datalist id="dl-cot-provpint">{PROVEEDORES_FICHA.map(p => <option key={p.id || p.nombre} value={p.nombre} />)}</datalist></label>
+      </div>
+
+      {/* Seguimiento automático: con la casilla marcada, correo y WhatsApp son obligatorios y quedan en la ficha del cliente. */}
+      <div style={{ marginTop: 12, border: '1px solid ' + (f.seguimiento ? C.teal : '#DFE4EA'), background: f.seguimiento ? '#F1FAFB' : '#FAFBFC', padding: '10px 12px' }}>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
+          <input type="checkbox" checked={!!f.seguimiento} onChange={e => set('seguimiento', e.target.checked)} />
+          Hacer seguimiento automático de esta cotización
+          <span style={{ fontSize: 11.5, fontWeight: 400, color: C.gris }}>{cliNuevo ? 'Cliente nuevo: ' : ''}correo al día {plazos.correo} · mensaje de cierre con 3 opciones al día {plazos.whatsapp} · «Sin respuesta» al día 21</span>
+        </label>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 8, marginTop: 8 }}>
+          <label style={lab}>Correo del cliente {f.seguimiento ? '*' : ''}<input type="email" style={{ ...inp, borderColor: f.seguimiento && !correoValido(f.correoCliente) ? C.rojo : '#DFE4EA' }} value={f.correoCliente || ''} onChange={e => set('correoCliente', e.target.value)} placeholder="nombre@empresa.cl" /></label>
+          <label style={lab}>WhatsApp del cliente {f.seguimiento ? '*' : ''}<input style={{ ...inp, borderColor: f.seguimiento && !normTel(f.wspTelefono) ? C.rojo : '#DFE4EA' }} value={f.wspTelefono || ''} onChange={e => set('wspTelefono', e.target.value)} onBlur={e => { const d = normTel(e.target.value); if (d) set('wspTelefono', d) }} placeholder="9 1234 5678" /></label>
+          <label style={lab}>Días para el correo<input type="number" min="1" style={inp} value={f.segPlazoCorreo || ''} onChange={e => set('segPlazoCorreo', e.target.value)} placeholder={String(plazos.correo)} /></label>
+          <label style={lab}>Días para el cierre (WhatsApp)<input type="number" min="1" style={inp} value={f.segPlazoWsp || ''} onChange={e => set('segPlazoWsp', e.target.value)} placeholder={String(plazos.whatsapp)} /></label>
+        </div>
+        <div style={{ fontSize: 11, color: C.gris, marginTop: 6 }}>Se guardan en la ficha del cliente: la próxima cotización ya los trae. El seguimiento se corta solo al aprobar o rechazar, si el cliente contesta, o con «Pausar» en la lista.</div>
       </div>
 
       <div style={{ marginTop: 12, border: '1px solid #CFE3E8', background: '#F3FAFB', padding: '10px 12px' }}>
@@ -897,7 +918,7 @@ function FormCotizacion({ esEdicion = false, inicial, onGuardar, onCancelar, cli
         <span>Total: <b style={{ color: C.teal }}>{clp(t.total)}</b></span>
       </div>
       <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
-        <button onClick={() => { if (f.folio && f.cliente) onGuardar(f) }} style={{ background: C.verde, color: '#fff', border: 'none', padding: '9px 18px', cursor: 'pointer', fontSize: 13 }}>Guardar cotización</button>
+        <button onClick={() => { const err = validarSeguimiento(f); if (err) { window.alert(err); return } onGuardar({ ...f, wspTelefono: normTel(f.wspTelefono) || f.wspTelefono || '', correoCliente: String(f.correoCliente || '').trim(), segClienteNuevo: cliNuevo }) }} style={{ background: C.verde, color: '#fff', border: 'none', padding: '9px 18px', cursor: 'pointer', fontSize: 13 }}>Guardar cotización</button>
         <button onClick={onCancelar} style={{ background: 'none', border: '1px solid #DFE4EA', padding: '9px 14px', cursor: 'pointer', fontSize: 13 }}>Cancelar</button>
       </div>
     </div>
@@ -929,8 +950,21 @@ async function pdfBlobDeCotizacion(cot) {
   return await generarPdfProtocoloBlob(html)
 }
 
-export default function CotizacionesModule({ cotizaciones = [], setCotizaciones = () => {}, ots = [], setOts = () => {}, clientes = [], onAddCliente = () => {}, pp = { ocs: [] }, setPp = () => {}, desdeWsp = null, onWspConsumido = () => {} }) {
+export default function CotizacionesModule({ cotizaciones = [], setCotizaciones = () => {}, ots = [], setOts = () => {}, clientes = [], onAddCliente = () => {}, onUpdateCliente = () => {}, pp = { ocs: [] }, setPp = () => {}, desdeWsp = null, onWspConsumido = () => {} }) {
   const [creando, setCreando] = useState(false)
+  // Envíos del seguimiento automático por cotización (tabla cotizaciones_seguimiento) y aplicación de
+  // lo que el servidor dejó pendiente (cierres «Sin respuesta» y respuestas del cliente por WhatsApp).
+  const [segPorCot, setSegPorCot] = useState({})
+  useEffect(() => {
+    let vivo = true
+    cargarSeguimientos().then(({ porCot, pendientes }) => {
+      if (!vivo) return
+      setSegPorCot(porCot)
+      const { cambios, ids } = cambiosDePendientes(pendientes, cotizaciones)
+      if (ids.length) { updateVarias(cambios); marcarAplicados(ids) }
+    })
+    return () => { vivo = false }
+  }, [])
   const [prellenada, setPrellenada] = useState(null)
   const [wspMsg, setWspMsg] = useState(null)
   const [wspEnviando, setWspEnviando] = useState(null)
@@ -1032,6 +1066,8 @@ export default function CotizacionesModule({ cotizaciones = [], setCotizaciones 
         try { localStorage.setItem('serein_cotizaciones', JSON.stringify(nuevo)) } catch (e) {}
         setCotizaciones(nuevo)
         avisarSiFallaSubida()
+        // Correo y WhatsApp quedan en la ficha del cliente para no volver a escribirlos.
+        if (cotFinal.correoCliente || cotFinal.wspTelefono) { try { onUpdateCliente({ nombre: cotFinal.cliente, rut: cotFinal.rut, correo: cotFinal.correoCliente, telefono: cotFinal.wspTelefono }) } catch (e) {} }
         // Nació desde un chat de WhatsApp: deja el folio anotado en la conversación (CRM › WhatsApp).
         if (!existe && cotFinal.wspTelefono) supabase.functions.invoke('whatsapp-bot', { body: { accion: 'cotizacion', telefono: cotFinal.wspTelefono, folio: cotFinal.folio } }).catch(() => null)
       } catch (e) {
@@ -1163,6 +1199,21 @@ export default function CotizacionesModule({ cotizaciones = [], setCotizaciones 
     })()
   }
   const setEstadoCot = (c, nuevo) => { if (nuevo === 'Aprobada' && c.estado !== 'Aprobada') setAproCot(c); else updateCot(c.id, { estado: nuevo }) }
+  // Varias cotizaciones de una vez (cierres y respuestas del seguimiento): un solo viaje a la nube.
+  const updateVarias = cambiosPorId => {
+    ;(async () => {
+      try {
+        try { await pullState() } catch (e) {}
+        let fresco = null
+        try { fresco = JSON.parse(localStorage.getItem('serein_cotizaciones') || 'null') } catch (e) {}
+        const base = Array.isArray(fresco) ? fresco : (Array.isArray(cotizaciones) ? cotizaciones : [])
+        const nuevo = base.map(x => cambiosPorId[x.id] ? { ...x, ...cambiosPorId[x.id] } : x)
+        try { localStorage.setItem('serein_cotizaciones', JSON.stringify(nuevo)) } catch (e) {}
+        setCotizaciones(nuevo)
+        avisarSiFallaSubida()
+      } catch (e) {}
+    })()
+  }
 
   // También por OC/NV: se buscan en las OT que nacieron de la cotización (ot.cotizacion = 'COT <folio>').
   const ocNvDeCot = c => (ots || []).filter(o => String(c.folio || '').trim() && (o.numero === 'OT-' + c.folio || String(o.cotizacion || '').replace(/\D/g, '') === String(c.folio).replace(/\D/g, ''))).map(o => (o.oc || '') + ' ' + (o.nv || '')).join(' ')
@@ -1173,11 +1224,11 @@ export default function CotizacionesModule({ cotizaciones = [], setCotizaciones 
 
   if (creando || editId) {
     const inicial = editId ? cotizaciones.find(c => c.id === editId) : (prellenada || nuevaCot(maxFolio + 1))
-    return <FormCotizacion key={editId || (prellenada && prellenada.id) || "nueva"} esEdicion={!!editId} inicial={inicial} onGuardar={cot => { setPrellenada(null); guardar(cot) }} onCancelar={() => { setCreando(false); setEditId(null); setPrellenada(null) }} clientes={clientes} onAddCliente={onAddCliente} />
+    return <FormCotizacion key={editId || (prellenada && prellenada.id) || "nueva"} esEdicion={!!editId} inicial={inicial} onGuardar={cot => { setPrellenada(null); guardar(cot) }} onCancelar={() => { setCreando(false); setEditId(null); setPrellenada(null) }} clientes={clientes} onAddCliente={onAddCliente} cotizaciones={cotizaciones} />
   }
 
   if (modo === 'params') return <CotizadorParametros onVolver={() => setModo('rapida')} />
-  if (modo === 'calculo') return <CotizadorCalculo clientes={clientes} onAddCliente={onAddCliente} cotizaciones={cotizaciones} setCotizaciones={setCotizaciones} proveedores={PROVEEDORES_FICHA} inicial={calcInicial} onVolver={() => { setModo('rapida'); setCalcInicial(null) }} />
+  if (modo === 'calculo') return <CotizadorCalculo clientes={clientes} onAddCliente={onAddCliente} onUpdateCliente={onUpdateCliente} cotizaciones={cotizaciones} setCotizaciones={setCotizaciones} proveedores={PROVEEDORES_FICHA} inicial={calcInicial} onVolver={() => { setModo('rapida'); setCalcInicial(null) }} />
 
   return (
     <div>
@@ -1257,6 +1308,13 @@ export default function CotizacionesModule({ cotizaciones = [], setCotizaciones 
                       </select>
                     ) })()}
                     {c.estado === 'Otro' && <input value={c.estadoOtro || ''} onChange={e => updateCot(c.id, { estadoOtro: e.target.value })} placeholder="Especificar…" style={{ ...inp, marginTop: 4, width: '100%', padding: '5px 7px' }} />}
+                    {c.respuestaCliente && <div style={{ fontSize: 11, fontWeight: 700, marginTop: 4, color: c.respuestaCliente === 'si' ? C.verde : c.respuestaCliente === 'no' ? C.rojo : SEREIN.orangeDark }}>Cliente: {TEXTO_RESPUESTA[c.respuestaCliente] || c.respuestaCliente}{c.respuestaClienteEn ? ' · ' + String(c.respuestaClienteEn).slice(8, 10) + '-' + String(c.respuestaClienteEn).slice(5, 7) : ''}</div>}
+                    {c.seguimiento && ESTADOS_SEG_ABIERTOS.includes(c.estado) && (
+                      <div style={{ fontSize: 10.5, color: c.segPausado ? C.rojo : C.gris, marginTop: 4, display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }} title={'Correo: ' + (c.correoCliente || '—') + ' · WhatsApp: ' + telBonito(c.wspTelefono)}>
+                        <span>{c.segPausado ? 'Seguimiento en pausa' : 'Seg.: ' + resumenSeguimiento(c, segPorCot[c.id], cotizaciones)}</span>
+                        <button type="button" onClick={() => updateCot(c.id, { segPausado: !c.segPausado })} style={{ border: '1px solid #DFE4EA', background: '#fff', borderRadius: 6, fontSize: 10, padding: '1px 6px', cursor: 'pointer', color: C.carbon }}>{c.segPausado ? 'Reanudar' : 'Pausar'}</button>
+                      </div>
+                    )}
                   </td>
                   <td style={{ padding: '6px 10px' }}>
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>

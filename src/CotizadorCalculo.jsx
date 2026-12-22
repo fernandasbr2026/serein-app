@@ -3,6 +3,7 @@ import { COTIZADOR_SEED, indexProductos, desgloseItem, valorM2Capa, rendimientoM
 import { pullState, pushState } from './sync.js'
 import { THEME } from './ui.jsx'
 import { Plus, Trash2, ChevronLeft } from 'lucide-react'
+import { normTel, correoValido, validarSeguimiento, esClienteNuevoEn, plazosDe } from './seguimientoCot.js'
 
 const LS_KEY = 'cotizador_params_v1'
 function cargarParams() { try { const s = localStorage.getItem(LS_KEY); if (s) { const o = JSON.parse(s); if (o && o.productos) return o } } catch (e) {} return JSON.parse(JSON.stringify(COTIZADOR_SEED)) }
@@ -35,7 +36,7 @@ function BuscadorProducto({ value, productos, onSelect, style }) {
   </div>)
 }
 
-export default function CotizadorCalculo({ clientes = [], onAddCliente = () => {}, cotizaciones = [], setCotizaciones = () => {}, onVolver = () => {}, proveedores = [], inicial = null }) {
+export default function CotizadorCalculo({ clientes = [], onAddCliente = () => {}, onUpdateCliente = () => {}, cotizaciones = [], setCotizaciones = () => {}, onVolver = () => {}, proveedores = [], inicial = null }) {
   // Los parametros se releen cuando se guardan en la pantalla de Parametros,
   // al volver a la pestana, o si cambian en otra pestana del navegador.
   const [P, setP] = useState(cargarParams)
@@ -55,6 +56,13 @@ export default function CotizadorCalculo({ clientes = [], onAddCliente = () => {
   const [sede, setSede] = useState((inicial && (inicial.sede || inicial.area)) || 'Santa Rosa')
   const [cliQuery, setCliQuery] = useState((inicial && inicial.cliente) || '')
   const [cliSel, setCliSel] = useState(inicial && inicial.cliente ? { nombre: inicial.cliente, rut: inicial.rut || '', giro: inicial.giro || '', direccion: inicial.direccion || '', comuna: inicial.comuna || '' } : null)
+  // Seguimiento automático (mismo bloque que la cotización rápida): correo y WhatsApp obligatorios si está marcado.
+  const [seg, setSeg] = useState({ seguimiento: inicial ? !!inicial.seguimiento : true, correoCliente: (inicial && inicial.correoCliente) || '', wspTelefono: (inicial && inicial.wspTelefono) || '', segPlazoCorreo: (inicial && inicial.segPlazoCorreo) || '', segPlazoWsp: (inicial && inicial.segPlazoWsp) || '' })
+  const setS = (k, v) => setSeg(prev => ({ ...prev, [k]: v }))
+  // Al elegir un cliente de la lista se traen su correo y teléfono de la ficha (si la cotización no los tiene).
+  const elegirCliente = c => { setCliSel(c); setCliQuery(c.nombre || c); setCliOpen(false); if (c && typeof c === 'object') setSeg(prev => ({ ...prev, correoCliente: prev.correoCliente || c.correo || '', wspTelefono: prev.wspTelefono || normTel(c.telefono) || '' })) }
+  const cliNuevo = esClienteNuevoEn(cotizaciones, cliQuery, inicial && inicial.id)
+  const plazos = plazosDe(seg, cliNuevo)
   const [cliOpen, setCliOpen] = useState(false)
   const [items, setItems] = useState(() => (inicial && inicial.items && inicial.items.length) ? inicial.items.map(it => ({ desc: it.descripcion || '', ral: it.ral || '', m2: it.m2 || 0, grado: it.gradoSSPC || 'SP-10 (near-white)', dif: it.factorDificultad || 'A - Estandar', limpieza: it.limpiezaSP1 || 0, capas: (it.capas || []).map(c => ({ p: c.p || '', mMin: (c.mMin != null ? c.mMin : (c.m != null ? c.m : 2)), mMax: (c.mMax != null ? c.mMax : (c.m != null ? c.m : 4)), perdida: (c.perdida != null ? c.perdida : 2) })), sinGranallado: it.sinGranallado || false, contaminado: it.contaminado || false })) : [nuevoItem()])
   const [pct, setPct] = useState((inicial && (inicial.margenVenta != null ? inicial.margenVenta : inicial.porcentajeGanancia)) || 35)
@@ -106,6 +114,9 @@ export default function CotizadorCalculo({ clientes = [], onAddCliente = () => {
     // extra a Supabase (leer + escribir) por cada guardado, y con la base
     // de datos saturada eso dejo de responder del todo. Se vuelve al
     // patron mas liviano de antes: pullState() + calcular + pushState().
+    const errSeg = validarSeguimiento({ ...seg, cliente: cliQuery })
+    if (errSeg) { window.alert(errSeg); return }
+    const datosSeg = { seguimiento: !!seg.seguimiento, correoCliente: String(seg.correoCliente || '').trim(), wspTelefono: normTel(seg.wspTelefono) || seg.wspTelefono || '', segPlazoCorreo: seg.segPlazoCorreo || '', segPlazoWsp: seg.segPlazoWsp || '', segClienteNuevo: cliNuevo }
     setGuardado('Guardando...')
     ;(async () => {
       try { await pullState() } catch (e) {}
@@ -121,7 +132,7 @@ export default function CotizadorCalculo({ clientes = [], onAddCliente = () => {
       const cli = cliSel || { nombre: cliQuery }
       const cot = { id: (inicial && inicial.id) || ('cot' + Date.now()), numero, folio: numero, area: sede, vencimiento: new Date().toISOString().slice(0, 10), tipo: 'calculo', origen: 'cotizador', estado: (inicial && inicial.estado) || 'Alta probabilidad de cierre', cliente: cli.nombre || '', rut: cli.rut || '', giro: cli.giro || '', direccion: cli.direccion || '', comuna: cli.comuna || '', ciudad: cli.ciudad || cli.comuna || '', condicionPago: 'CONTADO', vendedor: cli.vendedor || 'Venta general', sede, fecha: new Date().toISOString().slice(0, 10), margenVenta: +pct, porcentajeGanancia: +pct, proveedorPintura: provPintura,
         items: items.map((it, i) => { const d = dg(it); const pm = precioMargen(d.costoM2, pct); const etiquetaGrado = it.sinGranallado ? 'sin granallado' : it.grado; return { codigo: it.sinGranallado ? '' : it.grado, detalle: (it.desc || 'Item ' + (i + 1)) + (it.ral ? ' - ' + it.ral : '') + ' - ' + (it.capas.filter(c => c.p).map(c => c.p).join(' + ') || (it.sinGranallado ? 'sin items' : 'solo granallado ' + it.grado)), cant: +it.m2 || 0, unidad: 'm2', pUnitario: Math.round(pm), descuento: 0, comentario: (it.capas.filter(c => c.p).map(c => c.p + ' ' + milsProm(c) + ' mils').join(' + ') || (it.sinGranallado ? 'Sin items' : 'Solo granallado')) + ' - ' + etiquetaGrado, descripcion: it.desc, ral: it.ral, m2: +it.m2 || 0, gradoSSPC: it.grado, sinGranallado: !!it.sinGranallado, contaminado: !!it.contaminado, factorDificultad: it.dif, limpiezaSP1: +it.limpieza || 0, capas: it.capas.filter(c => c.p), costoM2: Math.round(d.costoM2), precioM2: Math.round(pm), comprasPintura: d.comprasPintura || [], pinturaCompraTotal: (d.comprasPintura || []).reduce((a, cp) => a + (cp.costo || 0), 0), total: Math.round(pm * (+it.m2 || 0)), desglose: { granallado: Math.round(d.granallado), limpieza: Math.round(d.limpieza), diluyente: Math.round(d.diluyente), pintura: Math.round(d.pintura), fijos: Math.round(d.fijos), aplicacionPintura: Math.round(d.aplicacionPintura), recargoContaminacion: Math.round(d.recargoContaminacion) } } }),
-        total: Math.round(totalCot), montoCotizado: Math.round(totalCot), supuestos: { sueldosGranallado: +sg, sueldosPintores: +sp, totalFijos } }
+        total: Math.round(totalCot), montoCotizado: Math.round(totalCot), supuestos: { sueldosGranallado: +sg, sueldosPintores: +sp, totalFijos }, ...datosSeg }
       const nuevo = inicial ? base.map(x => x.id === cot.id ? cot : x) : [...base, cot]
       try { localStorage.setItem('serein_cotizaciones', JSON.stringify(nuevo)) } catch (e) {}
       setCotizaciones(nuevo)
@@ -133,6 +144,7 @@ export default function CotizadorCalculo({ clientes = [], onAddCliente = () => {
       // error de React al intentar mostrarlo. Mismo objeto que ya arma el
       // botón "Guardar cliente" más abajo.
       if (!cliSel && cliQuery.trim()) { try { onAddCliente({ nombre: cliQuery.trim() }) } catch (e) {} }
+      if (datosSeg.correoCliente || datosSeg.wspTelefono) { try { onUpdateCliente({ nombre: cli.nombre || cliQuery.trim(), rut: cli.rut, correo: datosSeg.correoCliente, telefono: datosSeg.wspTelefono }) } catch (e) {} }
       setGuardado('Borrador ' + numero + (inicial ? ' actualizado.' : ' guardado en Cotizaciones.'))
     })()
   }
@@ -158,7 +170,7 @@ export default function CotizadorCalculo({ clientes = [], onAddCliente = () => {
           <span style={lab}>Cliente</span>
           <input value={cliQuery} onChange={e => { setCliQuery(e.target.value); setCliSel(null); setCliOpen(true) }} onFocus={() => setCliOpen(true)} placeholder="Escribe el nombre del cliente..." style={{ ...inp, width: '100%' }} />
           {cliOpen && !cliSel && matches.length > 0 && (<div style={{ position: 'absolute', top: '100%', left: 0, right: 0, background: '#fff', border: '1px solid ' + T.border, borderRadius: 8, boxShadow: T.shadowMd, zIndex: 30, maxHeight: 230, overflowY: 'auto', marginTop: 3 }}>
-            {matches.map((c, i) => (<div key={i} onClick={() => { setCliSel(c); setCliQuery(c.nombre || c); setCliOpen(false) }} style={{ padding: '8px 10px', cursor: 'pointer', borderBottom: '1px solid ' + T.borderSoft }}>
+            {matches.map((c, i) => (<div key={i} onClick={() => elegirCliente(c)} style={{ padding: '8px 10px', cursor: 'pointer', borderBottom: '1px solid ' + T.borderSoft }}>
               <div style={{ fontWeight: 600, fontSize: 13 }}>{c.nombre || c}</div>
               <div style={{ fontSize: 11, color: T.textMute }}>{(c.rut || '') + (c.comuna ? ' - ' + c.comuna : '')}</div>
             </div>))}
@@ -175,6 +187,20 @@ export default function CotizadorCalculo({ clientes = [], onAddCliente = () => {
             <button onClick={() => setSede('Istria')} style={pill(sede === 'Istria')}>Istria</button>
           </div>
         </div>
+      </div>
+      <div style={{ marginTop: 14, border: '1px solid ' + (seg.seguimiento ? T.navy : T.border), borderRadius: 10, padding: '10px 12px', background: seg.seguimiento ? '#F3F5FA' : '#FAFBFC' }}>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
+          <input type="checkbox" checked={!!seg.seguimiento} onChange={e => setS('seguimiento', e.target.checked)} />
+          Hacer seguimiento automático de esta cotización
+          <span style={{ fontSize: 11.5, fontWeight: 400, color: T.textMute }}>{cliNuevo ? 'Cliente nuevo: ' : ''}correo al día {plazos.correo} · cierre con 3 opciones al día {plazos.whatsapp} · «Sin respuesta» al día 21</span>
+        </label>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 10, marginTop: 8 }}>
+          <label style={{ fontSize: 12, color: T.textSoft }}>Correo del cliente {seg.seguimiento ? '*' : ''}<br /><input type="email" value={seg.correoCliente} onChange={e => setS('correoCliente', e.target.value)} placeholder="nombre@empresa.cl" style={{ ...inp, width: '100%', borderColor: seg.seguimiento && !correoValido(seg.correoCliente) ? T.danger || '#C5453D' : T.border }} /></label>
+          <label style={{ fontSize: 12, color: T.textSoft }}>WhatsApp del cliente {seg.seguimiento ? '*' : ''}<br /><input value={seg.wspTelefono} onChange={e => setS('wspTelefono', e.target.value)} onBlur={e => { const d = normTel(e.target.value); if (d) setS('wspTelefono', d) }} placeholder="9 1234 5678" style={{ ...inp, width: '100%', borderColor: seg.seguimiento && !normTel(seg.wspTelefono) ? T.danger || '#C5453D' : T.border }} /></label>
+          <label style={{ fontSize: 12, color: T.textSoft }}>Días para el correo<br /><input type="number" min="1" value={seg.segPlazoCorreo} onChange={e => setS('segPlazoCorreo', e.target.value)} placeholder={String(plazos.correo)} style={{ ...inp, width: '100%' }} /></label>
+          <label style={{ fontSize: 12, color: T.textSoft }}>Días para el cierre (WhatsApp)<br /><input type="number" min="1" value={seg.segPlazoWsp} onChange={e => setS('segPlazoWsp', e.target.value)} placeholder={String(plazos.whatsapp)} style={{ ...inp, width: '100%' }} /></label>
+        </div>
+        <div style={{ fontSize: 11, color: T.textMute, marginTop: 6 }}>Se guardan en la ficha del cliente: la próxima cotización ya los trae.</div>
       </div>
     </div>
 

@@ -427,6 +427,11 @@ async function procesarEntrante(m: MsgMeta, nombre: string) {
   const nuevo = await guardarMensaje(conv, "entrante", texto, m.id, "tel:" + m.from, media);
   if (!nuevo) return; // reintento de Meta
   await marcarLeido(m.id);
+  // Respuesta a un seguimiento de cotización (2026-12-22): el cliente tocó «Sí, avancemos»,
+  // «Aún lo evalúo» o «No por ahora» en el mensaje de cierre que manda seguimiento-cotizaciones.
+  // Queda registrada en cotizaciones_seguimiento (aplicado=false → el ERP cambia el estado) y se
+  // agradece sin pasar por la IA. Solo si a este número se le mandó un cierre en los últimos 45 días.
+  if (await responderSeguimiento(conv, m, texto)) return;
   if (conv.estado === "bot") {
     // Si el cliente manda varios mensajes seguidos, responde una sola vez: espera un poco y,
     // si ya entró otro mensaje más nuevo de este número, ese será el que conteste.
@@ -443,6 +448,34 @@ async function procesarEntrante(m: MsgMeta, nombre: string) {
     conv.estado = "bot";
     await responder(conv, texto);
   }
+}
+
+const RESPUESTAS_SEG: Array<{ valor: "si" | "evaluando" | "no"; re: RegExp }> = [
+  { valor: "si", re: /^s[ií],?\s*avancemos/ }, { valor: "evaluando", re: /^a[uú]n\s+lo\s+eval[uú]o/ }, { valor: "no", re: /^no\s+por\s+ahora/ },
+];
+async function responderSeguimiento(conv: Conv, m: MsgMeta, texto: string): Promise<boolean> {
+  const t = String(texto || "").trim().toLowerCase();
+  const r = RESPUESTAS_SEG.find((x) => x.re.test(t));
+  if (!r) return false;
+  // Texto libre que coincide también vale (si contestó escribiendo), pero solo si hay un cierre reciente.
+  let env: Array<{ cot_id: string; folio: string | null; cliente: string | null; enviado_at: string }> = [];
+  try { env = await sel("cotizaciones_seguimiento", "destino=eq." + m.from + "&etapa=eq.whatsapp&order=enviado_at.desc&limit=1&select=cot_id,folio,cliente,enviado_at"); } catch (_e) { env = []; }
+  const e = env[0];
+  if (!e || Date.now() - Date.parse(e.enviado_at) > 45 * 86400000) return false;
+  try {
+    const ya = await sel("cotizaciones_seguimiento", "cot_id=eq." + encodeURIComponent(e.cot_id) + "&etapa=eq.respuesta&limit=1&select=id");
+    if (!ya[0]) await ins("cotizaciones_seguimiento", { cot_id: e.cot_id, folio: e.folio, cliente: e.cliente, etapa: "respuesta", canal: "whatsapp", destino: m.from, cuerpo: texto, respuesta: r.valor, via: "cliente", quien: "tel:" + m.from, wa_id: m.id, aplicado: false });
+  } catch (err) { console.error("seguimiento respuesta", String(err)); }
+  const gracias = r.valor === "si"
+    ? "¡Excelente, gracias por avisarnos! Nuestro equipo comercial se pondrá en contacto a la brevedad para coordinar la orden de compra y los plazos."
+    : r.valor === "evaluando"
+      ? "Gracias por avisarnos. Quedamos atentos; si necesita ajustar algo de la cotización, escríbanos por acá."
+      : "Gracias por su respuesta, la valoramos mucho. Quedamos a su disposición para futuros proyectos. ¡Que le vaya muy bien!";
+  const id = await enviarTexto(m.from, gracias);
+  await guardarMensaje(conv, "saliente", gracias, id, "bot");
+  const titulo = r.valor === "si" ? "quiere AVANZAR" : r.valor === "evaluando" ? "aún la evalúa" : "dijo que NO por ahora";
+  await correo("Cotización N° " + (e.folio || "") + ": el cliente " + titulo, "<p><b>" + esc(e.cliente || conv.nombre_wa || "") + "</b> (+" + conv.telefono + ") respondió al seguimiento de la cotización N° " + esc(e.folio || "") + ": <b>" + esc(texto) + "</b>.</p><p>" + (r.valor === "si" ? "Contáctalo hoy para la orden de compra." : r.valor === "no" ? "El ERP la deja como Rechazada (motivo: el cliente no avanza por ahora)." : "Se vuelve a revisar a los 45 días.") + "</p>");
+  return true;
 }
 
 async function procesarWebhook(body: Record<string, unknown>) {

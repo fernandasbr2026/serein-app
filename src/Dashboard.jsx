@@ -1032,6 +1032,23 @@ export default function Dashboard({ perfil, email, onLogout }) {
             const nuevoCli = { id: 'cf' + Date.now(), estado: 'Activo', giro: '', direccion: '', comuna: '', vendedor: '', ...datos }
             setContactos(prev => ({ ...prev, clientes: [nuevoCli, ...(prev.clientes || [])] }))
             setClientes(prev => [nuevoCli, ...(prev || [])])
+          }} onUpdateCliente={d => {
+            // Correo y WhatsApp que se escribieron en una cotización con seguimiento quedan en la ficha del
+            // cliente (y si el cliente no existía, se crea), para no volver a escribirlos la próxima vez.
+            const n = x => String(x || '').trim().toLowerCase().replace(/\s+/g, ' ')
+            if (!d || !n(d.nombre)) return
+            const cambios = {}
+            if (d.correo) cambios.correo = String(d.correo).trim()
+            if (d.telefono) cambios.telefono = String(d.telefono).trim()
+            if (!Object.keys(cambios).length) return
+            setContactos(prev => {
+              const lista = prev.clientes || []
+              const i = lista.findIndex(c => n(c.nombre) === n(d.nombre))
+              if (i < 0) return { ...prev, clientes: [{ id: 'cf' + Date.now(), estado: 'Activo', giro: '', direccion: '', comuna: '', vendedor: '', nombre: String(d.nombre).trim(), rut: d.rut || '', ...cambios }, ...lista] }
+              const c = lista[i]
+              if (Object.keys(cambios).every(k => (c[k] || '') === cambios[k])) return prev
+              return { ...prev, clientes: lista.map((x, j) => j === i ? { ...x, ...cambios } : x) }
+            })
           }} />
         ) : esModuloFin && puedeVer('FINANZAS') ? (
           <FinanzasModule otsDisponibles={otsVigentes.map(o => o.numero)} fin={fin} setFin={setFin} proyectos={proyectos} params={params} setParams={setParams} tabInicial={tabFinanzasInicial} />
