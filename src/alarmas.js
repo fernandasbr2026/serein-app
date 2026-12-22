@@ -80,38 +80,37 @@ const fechaCL = s => /^\d{4}-\d{2}-\d{2}/.test(String(s || '')) ? s.slice(8, 10)
 //   vencida    : 1 a 7 días de atraso → pedir fecha de pago; avisar que a los 15 días va al Boletín Comercial.
 //   segundo    : 8 a 14 días de atraso → segundo aviso, cuántos días quedan.
 //   boletin    : 15 días o más → se informa al Boletín Comercial.
-export const DIAS_BOLETIN = 15
-export const etapaCobranza = dias => dias === null || dias === undefined ? null : dias >= 0 ? 'por_vencer' : dias > -8 ? 'vencida' : dias > -DIAS_BOLETIN ? 'segundo' : 'boletin'
-export const nombreEtapaCobranza = e => ({ por_vencer: 'Recordatorio', vencida: 'Primer aviso', segundo: 'Segundo aviso', boletin: 'Aviso Boletín Comercial' }[e] || e || '')
-export const DATOS_PAGO = { banco: 'Banco de Chile', tipo: 'Cuenta corriente', cuenta: '532147409', titular: 'Servicios de Revestimientos Industriales SpA', rut: '76.860.656-0' }
-
-export function textoAvisoCobro(x, { hoy = hoyISO(), empresa = 'SEREIN Group', contacto = '', correoRespuesta = '' } = {}) {
+// Calendario de cobranza (Fernanda, 2026-12-22): día 1 correo amable · día 7 se reitera el
+// amable · día 15 correo formal que advierte las gestiones al superar los 20 días · día 21
+// revisión interna (ya no se le escribe solo al cliente). Las claves de etapa se mantienen
+// (vencida / segundo / boletin) para no romper el historial de cobranza_envios.
+export const DIAS_FORMAL = 15
+export const DIAS_REVISION = 21
+export const DIAS_BOLETIN = 20 // umbral que se le informa al cliente en el correo formal
+export const etapaCobranza = dias => dias === null || dias === undefined ? null : dias >= 0 ? 'por_vencer' : dias > -7 ? 'vencida' : dias > -DIAS_FORMAL ? 'segundo' : dias > -DIAS_REVISION ? 'boletin' : 'revision'
+export const nombreEtapaCobranza = e => ({ por_vencer: 'Recordatorio', vencida: 'Cobranza amable (día 1)', segundo: 'Reiteración amable (día 7)', boletin: 'Cobranza formal (día 15)', revision: 'Revisión interna (21+ días)' }[e] || e || '')
+export const tonoDeEtapa = e => e === 'boletin' || e === 'revision' ? 'formal' : 'amable'
+const FIRMA_COBRANZA = 'Departamento de Administración y Finanzas'
+// Textos redactados por Fernanda (2026-12-22). `tono` fuerza amable/formal; si no viene, lo decide la etapa.
+export function textoAvisoCobro(x, { hoy = hoyISO(), empresa = 'SEREIN GROUP', tono = '' } = {}) {
   const dias = diasParaVencer(x.vencimiento, hoy)
   const saldo = saldoCobroDe(x)
   const etapa = etapaCobranza(dias)
+  const t = tono || tonoDeEtapa(etapa)
   const bruto = brutoDe(x)
-  const ref = `factura N° ${x.numero}${x.oc ? ` (OC ${x.oc})` : ''}, emitida el ${fechaCL(x.fecha_emision)} por ${clp(bruto)}${saldo < bruto ? ` (saldo pendiente ${clp(saldo)})` : ''}`
-  const atraso = dias === null ? '' : -dias === 1 ? '1 día' : `${-dias} días`
-  const faltan = dias === null ? 0 : Math.max(0, DIAS_BOLETIN + dias)
-  const comprobante = `Si la factura ya se encuentra pagada, le agradeceremos enviarnos el comprobante de pago${correoRespuesta ? ` a ${correoRespuesta}` : ' respondiendo a este correo'}, para registrarlo y dejar sin efecto este aviso.`
-  const pago = `Datos para transferencia: ${DATOS_PAGO.titular}, RUT ${DATOS_PAGO.rut}, ${DATOS_PAGO.banco}, ${DATOS_PAGO.tipo} ${DATOS_PAGO.cuenta}.`
-  const factoring = x.estado === 'Factoring' ? `\nImportante: esta factura fue cedida a factoring, por lo que el pago debe hacerse a la entidad de factoring indicada en el documento, no a ${empresa}.\n` : ''
-  let asunto, centro
-  if (etapa === 'por_vencer') {
-    asunto = `${empresa} · Factura N° ${x.numero} vence el ${fechaCL(x.vencimiento)}`
-    centro = `Les recordamos que la ${ref} ${dias === 0 ? 'vence hoy' : `vence el ${fechaCL(x.vencimiento)} (en ${dias} día${dias === 1 ? '' : 's'})`}.\n\nAgradeceremos programar su pago dentro del plazo.`
-  } else if (etapa === 'vencida') {
-    asunto = `${empresa} · Factura N° ${x.numero} vencida: solicitud de fecha de pago`
-    centro = `Les informamos que la ${ref} se encuentra VENCIDA desde el ${fechaCL(x.vencimiento)} (${atraso} de atraso).\n\nLe solicitamos indicarnos la fecha en que se realizará el pago.\n\nLe recordamos que, cumplidos ${DIAS_BOLETIN} días desde el vencimiento, la factura será informada en el Boletín Comercial.`
-  } else if (etapa === 'segundo') {
-    asunto = `${empresa} · Segundo aviso: factura N° ${x.numero} vencida hace ${atraso}`
-    centro = `Les escribimos por segunda vez respecto de la ${ref}, VENCIDA desde el ${fechaCL(x.vencimiento)} (${atraso} de atraso), sin que hayamos recibido el pago ni una fecha comprometida.\n\nLe solicitamos indicarnos la fecha de pago a la brevedad.\n\nQuedan ${faltan} día${faltan === 1 ? '' : 's'} para que se cumplan los ${DIAS_BOLETIN} días de vencimiento, momento en que la factura será informada en el Boletín Comercial.`
+  const venc = dias === null ? '' : dias >= 0 ? ` · vence el ${fechaCL(x.vencimiento)}` : ` · vencida el ${fechaCL(x.vencimiento)} (${-dias} día${-dias === 1 ? '' : 's'} de atraso)`
+  const detalle = `• Factura N° ${x.numero}${x.oc ? ` · OC ${x.oc}` : ''} · emitida el ${fechaCL(x.fecha_emision)}${venc} · ${clp(bruto)}${saldo < bruto ? ` (saldo pendiente ${clp(saldo)})` : ''}`
+  const factoring = x.estado === 'Factoring' ? `\n\nImportante: esta factura fue cedida a factoring, por lo que el pago debe hacerse a la entidad de factoring indicada en el documento, no a ${empresa}.` : ''
+  const nombre = String(x.cliente || '').trim() || 'cliente'
+  let asunto, cuerpo
+  if (t === 'formal') {
+    asunto = `${empresa} · Saldo vencido · Factura N° ${x.numero}`
+    cuerpo = `Estimado/a ${nombre}:\n\nJunto con saludar y esperando que se encuentre muy bien, nos ponemos nuevamente en contacto respecto a los siguientes documentos, que a la fecha mantienen un saldo vencido pendiente de regularización.\n\n${detalle}${factoring}\n\nAgradeceríamos contar a la brevedad con una programación de pago o, en caso de que los documentos ya se encuentren cancelados, recibir el comprobante de pago en respuesta a este mismo correo.\n\nAsimismo, informamos que, de acuerdo con nuestras políticas internas de crédito y cobranza, los documentos que superen los ${DIAS_BOLETIN} días de atraso estarán sujetos a gestiones adicionales de cobranza, incluida su eventual publicación en el Boletín Comercial, cuando legalmente proceda.\n\nNuestro interés es mantener una buena relación comercial y evitar llegar a dichas instancias, por lo que agradecemos su colaboración para regularizar los saldos pendientes.\n\nQuedamos atentos a su pronta respuesta.\n\nSaludos cordiales,\n\n${FIRMA_COBRANZA}\n${empresa}`
   } else {
-    asunto = `${empresa} · Factura N° ${x.numero}: ${DIAS_BOLETIN} días de vencimiento, informe al Boletín Comercial`
-    centro = `La ${ref} se encuentra VENCIDA desde el ${fechaCL(x.vencimiento)} (${atraso} de atraso), cumpliendo el plazo de ${DIAS_BOLETIN} días informado en nuestros avisos anteriores.\n\nEn consecuencia, corresponde informar la factura en el Boletín Comercial, salvo que recibamos el pago o su comprobante en las próximas 48 horas.\n\nLe solicitamos regularizar el pago o indicarnos de inmediato la fecha en que se realizará.`
+    asunto = `${empresa} · ${etapa === 'segundo' ? 'Reiteración: programación' : 'Programación'} de pago · Factura N° ${x.numero}`
+    cuerpo = `Estimado/a ${nombre}:\n\nJunto con saludar y esperando que se encuentre muy bien, quisiera solicitar información respecto a la programación de pago de los siguientes documentos, que a la fecha figuran pendientes en nuestro sistema.\n\n${detalle}${factoring}\n\nAgradeceríamos confirmar la fecha estimada de pago o, en caso de que los documentos ya se encuentren cancelados, enviar el comprobante de pago en respuesta a este mismo correo, con el fin de actualizar nuestros registros.\n\nDesde ya, agradecemos su gestión y quedamos atentos a sus comentarios.\n\nSaludos cordiales,\n\n${FIRMA_COBRANZA}\n${empresa}`
   }
-  const cuerpo = `Estimados ${x.cliente || 'señores'}:\n\n${centro}\n${factoring}\n${comprobante}\n\n${x.estado === 'Factoring' ? '' : pago + '\n\n'}Ante cualquier consulta quedamos atentos.\n\nSaludos cordiales,\n${empresa}${contacto ? '\n' + contacto : ''}`
-  return { asunto, cuerpo, dias, saldo, etapa }
+  return { asunto, cuerpo, dias, saldo, etapa, tono: t }
 }
 
 // Clientes con facturas por cobrar que no tienen correo guardado en Clientes y
