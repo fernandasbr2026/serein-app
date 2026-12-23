@@ -63,12 +63,20 @@ export async function generarPdfProtocoloBlob(fullHtml) {
       // impresion real, pero aplicado a la imagen recortada (reportado:
       // un bloque de evidencia quedaba partido a la mitad entre 2 hojas).
       const bloques = medirBloquesIndivisibles(paginas[i], altoMm)
-      const cortes = calcularCortes(altoMm, bloques)
+      // La .page suele medir unos milimetros mas que una hoja A4 (el
+      // padding de abajo reservado para el pie mas el min-height de la
+      // plantilla): ese sobrante de 2-10 mm en blanco generaba una hoja
+      // vacia al final del PDF (reportado por Fernanda el 2026-12-23).
+      // Se recorta la pagina al fondo real del contenido (+ margen) y se
+      // descartan las colas que solo tienen blanco.
+      const altoUtil = Math.min(altoMm, medirFondoContenido(paginas[i]) + 15)
+      const cortes = calcularCortes(altoUtil, bloques).filter(c => c.fin - c.inicio > 8 || c.inicio === 0)
       cortes.forEach(({ inicio, fin }) => {
         if (!esLaPrimera) pdf.addPage()
         esLaPrimera = false
         const alto = fin - inicio
-        const dataUrlCorte = cortes.length === 1 ? dataUrl : recortarImagen(img, (inicio / altoMm) * img.naturalHeight, (alto / altoMm) * img.naturalHeight)
+        const entera = cortes.length === 1 && Math.abs(fin - altoMm) < 0.01
+        const dataUrlCorte = entera ? dataUrl : recortarImagen(img, (inicio / altoMm) * img.naturalHeight, (alto / altoMm) * img.naturalHeight)
         pdf.addImage(dataUrlCorte, 'PNG', 0, 0, 210, alto)
       })
     }
@@ -84,6 +92,20 @@ export async function generarPdfProtocoloBlob(fullHtml) {
 // devuelve px CSS (no depende del pixelRatio de la captura), y el
 // contenedor siempre mide 794px = 210mm de ancho, asi que la conversion a
 // mm es directa: mm = px * (210/794).
+// Fondo real del contenido de la pagina (en mm desde su borde superior):
+// el borde inferior mas bajo de cualquier elemento visible, sin contar el
+// padding vacio de la propia .page.
+function medirFondoContenido(pagina) {
+  const PX_A_MM = 210 / 794
+  const base = pagina.getBoundingClientRect()
+  let fondo = 0
+  pagina.querySelectorAll('*').forEach(el => {
+    const r = el.getBoundingClientRect()
+    if (r.height > 0 && r.width > 0) fondo = Math.max(fondo, r.bottom - base.top)
+  })
+  return fondo * PX_A_MM
+}
+
 function medirBloquesIndivisibles(pagina, altoMm) {
   const PX_A_MM = 210 / 794
   const base = pagina.getBoundingClientRect()

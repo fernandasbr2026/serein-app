@@ -232,7 +232,7 @@ function htmlAviso(a: Aviso, carpetaLink: string | null, archivo: string, client
 · <b>PIG</b> – Protocolo de inicio de granallado: condiciones ambientales, perfil de anclaje y grado de limpieza.<br>
 · <b>PGP</b> – Protocolo de granallado y pintura: espesores de película por capa y total, con los instrumentos y sus certificados.<br>
 · <b>Ensayo de adherencia</b>: resultado del ensayo según la norma aplicada.</p>
-<p style="font-size:14px;line-height:1.6"><b>Su carpeta compartida.</b> Cada nota de venta tiene una carpeta en Google Drive donde quedan todos sus protocolos, siempre al día. La compartimos como lectura con este mismo correo; si usa una cuenta Google, la verá en «Compartido conmigo». Cuando iniciemos un trabajo nuevo le llegará el enlace de su carpeta sin un nuevo correo de bienvenida.</p>
+<p style="font-size:14px;line-height:1.6"><b>Su carpeta compartida.</b> Cada trabajo (por nota de venta u orden de trabajo) tiene una carpeta en Google Drive donde quedan todos sus protocolos, siempre al día. La compartimos como lectura con este mismo correo; si usa una cuenta Google, la verá en «Compartido conmigo». Cuando iniciemos un trabajo nuevo le llegará el enlace de su carpeta sin un nuevo correo de bienvenida.</p>
 ${boton}
 <p style="font-size:14px;line-height:1.6">Adjuntamos el primer protocolo: <b>${esc(a.protocolo || archivo)}</b>.</p>
 <p style="font-size:14px;line-height:1.6">Si desea que estos avisos lleguen también a otra persona de su empresa, responda este correo y lo agregamos.</p>`
@@ -299,16 +299,18 @@ Deno.serve(async (req) => {
     const cred = JSON.parse(credRaw);
     const rootId = Deno.env.get("DRIVE_ROOT_FOLDER_ID") || ROOT_FOLDER_ID_DEFAULT;
 
-    const { pdfBase64, filename, cliente, nv, aviso } = await req.json();
+    const { pdfBase64, filename, cliente, nv, ot, aviso } = await req.json();
     if (!pdfBase64) throw new Error("Falta pdfBase64 en la solicitud.");
     if (!filename) throw new Error("Falta filename en la solicitud.");
 
     const token = await tokenDeServicio(cred);
     const carpetaCliente = await buscarOCrearCarpeta(token, rootId, rootId, cliente || "Sin cliente");
     const nvLimpio = String(nv || "").trim();
-    const folderId = (nvLimpio && nvLimpio !== "—")
-      ? await buscarOCrearCarpeta(token, rootId, carpetaCliente, "NV " + nvLimpio)
-      : carpetaCliente;
+    // Sin NV, la subcarpeta se arma por OT (pedido de Fernanda, 2026-12-23): antes el PDF
+    // caia suelto en la carpeta del cliente y se mezclaban trabajos distintos.
+    const otLimpio = String(ot || "").trim().replace(/^OT[\s-]*/i, "");
+    const subcarpeta = (nvLimpio && nvLimpio !== "—") ? "NV " + nvLimpio : (otLimpio && otLimpio !== "—" ? "OT " + otLimpio : "");
+    const folderId = subcarpeta ? await buscarOCrearCarpeta(token, rootId, carpetaCliente, subcarpeta) : carpetaCliente;
 
     // Un PDF con muchas fotos puede pesar decenas de MB: decodificar con un solo
     // atob() creaba una cadena binaria enorme además del arreglo final, y la
