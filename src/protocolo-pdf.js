@@ -4,7 +4,7 @@
 // que alguien lo imprima a mano. Reutiliza jsPDF + html-to-image, que ya
 // son dependencias de la app (ver OrganigramaModule.jsx).
 import { jsPDF } from 'jspdf'
-import { toPng } from 'html-to-image'
+import { toJpeg } from 'html-to-image'
 
 // 794px equivale a 210mm (ancho A4) a 96dpi. Se le fija ese ancho al
 // contenedor porque las paginas del protocolo no traen un ancho propio en
@@ -45,7 +45,10 @@ export async function generarPdfProtocoloBlob(fullHtml) {
     const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' })
     let esLaPrimera = true
     for (let i = 0; i < paginas.length; i++) {
-      const dataUrl = await toPng(paginas[i], { pixelRatio: 2, backgroundColor: '#ffffff' })
+      // JPEG en vez de PNG: un protocolo de 2 hojas pesaba 11 MB en PNG (los
+      // visores lo mostraban en blanco mientras lo dibujaban y el correo
+      // rozaba el tope de adjunto); en JPEG al 90 % pesa una fraccion.
+      const dataUrl = await toJpeg(paginas[i], { pixelRatio: 2, quality: 0.9, backgroundColor: '#ffffff' })
       const img = await cargarImagen(dataUrl)
       const altoMm = 210 * (img.naturalHeight / img.naturalWidth)
       // Cada .page de la plantilla equivale a una hoja A4 al imprimirla de
@@ -77,7 +80,7 @@ export async function generarPdfProtocoloBlob(fullHtml) {
         const alto = fin - inicio
         const entera = cortes.length === 1 && Math.abs(fin - altoMm) < 0.01
         const dataUrlCorte = entera ? dataUrl : recortarImagen(img, (inicio / altoMm) * img.naturalHeight, (alto / altoMm) * img.naturalHeight)
-        pdf.addImage(dataUrlCorte, 'PNG', 0, 0, 210, alto)
+        pdf.addImage(dataUrlCorte, 'JPEG', 0, 0, 210, alto)
       })
     }
     return pdf.output('blob')
@@ -157,7 +160,7 @@ function recortarImagen(img, srcY, srcH) {
   canvas.height = h
   const ctx = canvas.getContext('2d')
   ctx.drawImage(img, 0, y, img.naturalWidth, h, 0, 0, img.naturalWidth, h)
-  return canvas.toDataURL('image/png')
+  return canvas.toDataURL('image/jpeg', 0.9)
 }
 
 export function blobToBase64(blob) {
