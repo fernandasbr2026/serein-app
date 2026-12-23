@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef } from 'react'
+import React, { useState, useMemo, useRef, useEffect } from 'react'
 import { num } from './numeros.js'
 import { Plus, Trash2, X, Copy, Landmark, ReceiptText, PieChart as PieIcon, CalendarClock, BarChart3, CheckCircle2, Download, TrendingUp, Pencil, Users, Palette, AlertTriangle } from 'lucide-react'
 import * as XLSX from 'xlsx'
@@ -92,6 +92,37 @@ async function agregarGastoFresco(fin, setFin, gasto) {
   try { localStorage.setItem('serein_fin', JSON.stringify(nuevoFin)) } catch (e) {}
   setFin(nuevoFin)
   pushState()
+}
+// Varios gastos de una vez (cheques en cuotas): una sola lectura fresca y una sola escritura,
+// para que no se pierda ninguno si dos personas guardan a la vez.
+async function agregarGastosFrescos(fin, setFin, gastos) {
+  try { await pullState() } catch (e) {}
+  let fresco = null
+  try { fresco = JSON.parse(localStorage.getItem('serein_fin') || 'null') } catch (e) {}
+  const baseFin = fresco && typeof fresco === 'object' ? fresco : fin
+  const nuevoFin = { ...baseFin, gastos: [...gastos, ...(baseFin.gastos || [])] }
+  try { localStorage.setItem('serein_fin', JSON.stringify(nuevoFin)) } catch (e) {}
+  setFin(nuevoFin)
+  pushState()
+}
+// Suma meses a una fecha ISO conservando el día (si el mes no lo tiene, usa el último).
+function sumarMesesIso(iso, n) {
+  const [y, m, d] = (iso || hoy()).split('-').map(Number)
+  const f = new Date(y, m - 1 + n, 1)
+  const ultimo = new Date(f.getFullYear(), f.getMonth() + 1, 0).getDate()
+  f.setDate(Math.min(d, ultimo))
+  // Sin toISOString: en Chile (UTC-3) correría la fecha al día anterior.
+  return f.getFullYear() + '-' + String(f.getMonth() + 1).padStart(2, '0') + '-' + String(f.getDate()).padStart(2, '0')
+}
+// Filas iniciales de un cheque en cuotas: monto repartido (la última absorbe el redondeo) y
+// vencimientos mes a mes desde el primero.
+function filasCuotasIniciales(n, neto, desde, numeroCheque) {
+  const base = Math.floor(neto / n), filas = []
+  for (let i = 0; i < n; i++) {
+    const nro = /^\d+$/.test(numeroCheque || '') ? String(Number(numeroCheque) + i) : (i === 0 ? (numeroCheque || '') : '')
+    filas.push({ numeroCheque: nro, monto: String(i === n - 1 ? neto - base * (n - 1) : base), vencimiento: sumarMesesIso(desde, i) })
+  }
+  return filas
 }
 async function editarGastoFresco(fin, setFin, gasto) {
   try { await pullState() } catch (e) {}
@@ -258,7 +289,20 @@ function FormGasto({ tipo, fin, setFin, otsDisponibles = [], onCerrar, gastoInic
   } : { nombre: '', categoria: cats[0], proveedor: '', documento: '', neto: '', conIva: tipo !== 'fijo', vencimiento: hoy(), frecuencia: tipo === 'fijo' ? 'Mensual' : 'Única', estado: 'Pendiente', ot: '', obs: '', esUF: false, uf: '', formaPago: 'Transferencia', numeroCheque: '', fechaCheque: '' })
   const [dist, setDist] = useState(() => base ? base.dist.map(d => ({ ...d })) : [{ area: 'General empresa', pct: 100 }])
   const suma = dist.reduce((a, d) => a + (parseFloat(d.pct) || 0), 0)
-  const ok = Math.abs(suma - 100) < 0.01
+  // Cheques en cuotas (solo al crear): N filas con su número, monto y vencimiento; cada una
+  // se guarda como un gasto propio de frecuencia Única para que Pagos y el flujo los vean uno a uno.
+  const [cuotas, setCuotas] = useState('1')
+  const [filas, setFilas] = useState([])
+  const [filasTocadas, setFilasTocadas] = useState(false)
+  const nCuotas = (!editando && !materializando && f.formaPago === 'Cheque') ? Math.min(60, Math.max(1, parseInt(cuotas, 10) || 1)) : 1
+  const netoForm = f.esUF ? Math.round(num(f.uf) * (fin.ufValor || 0)) : num(f.neto)
+  useEffect(() => {
+    if (nCuotas <= 1) { setFilas([]); setFilasTocadas(false); return }
+    if (!filasTocadas || filas.length !== nCuotas) setFilas(filasCuotasIniciales(nCuotas, netoForm, f.fechaCheque || f.vencimiento, f.numeroCheque))
+  }, [nCuotas, netoForm, f.vencimiento, f.fechaCheque, f.numeroCheque]) // eslint-disable-line react-hooks/exhaustive-deps
+  const sumaCuotas = filas.reduce((a, c) => a + num(c.monto), 0)
+  const cuotasOk = nCuotas <= 1 || (filas.length === nCuotas && filas.every(c => num(c.monto) > 0 && c.vencimiento))
+  const ok = Math.abs(suma - 100) < 0.01 && cuotasOk
 
   function guardar() {
     if (!f.nombre || (f.esUF ? num(f.uf) : num(f.neto)) <= 0 || !ok) return
@@ -274,6 +318,17 @@ function FormGasto({ tipo, fin, setFin, otsDisponibles = [], onCerrar, gastoInic
       return
     }
     const g = { id: editando ? gastoInicial.id : 'g' + Date.now(), serieId: editando ? gastoInicial.serieId : undefined, tipo: editando ? gastoInicial.tipo : tipo, nombre: f.nombre, categoria: f.categoria, proveedor: f.proveedor, documento: f.documento, neto, iva: f.conIva ? Math.round(neto * 0.19) : 0, vencimiento: f.vencimiento, frecuencia: f.frecuencia, estado: f.estado, ot: f.ot, dist: distFinal, obs: f.obs, esUF: f.esUF, uf: num(f.uf), formaPago: f.formaPago, numeroCheque: f.formaPago === 'Cheque' ? f.numeroCheque : '', fechaCheque: f.formaPago === 'Cheque' ? f.fechaCheque : '' }
+    if (!editando && nCuotas > 1) {
+      const loteId = 'ch' + Date.now()
+      const lote = filas.map((c, i) => {
+        const netoC = num(c.monto)
+        return { ...g, id: 'g' + Date.now() + '_' + i, nombre: `${f.nombre} (cheque ${i + 1}/${nCuotas})`, neto: netoC, iva: f.conIva ? Math.round(netoC * 0.19) : 0,
+          vencimiento: c.vencimiento, frecuencia: 'Única', numeroCheque: c.numeroCheque, fechaCheque: c.vencimiento, esUF: false, uf: 0, loteCheques: loteId, cuota: i + 1, cuotasTotal: nCuotas }
+      })
+      agregarGastosFrescos(fin, setFin, lote)
+      onCerrar()
+      return
+    }
     if (editando) editarGastoFresco(fin, setFin, g); else agregarGastoFresco(fin, setFin, g)
     onCerrar()
   }
@@ -308,7 +363,39 @@ function FormGasto({ tipo, fin, setFin, otsDisponibles = [], onCerrar, gastoInic
         <select style={inp} value={f.formaPago} onChange={e => setF({ ...f, formaPago: e.target.value })}>{FORMAS_PAGO.map(x => <option key={x}>{x}</option>)}</select>
         {f.formaPago === 'Cheque' && <input style={inp} placeholder="Nº de cheque" value={f.numeroCheque} onChange={e => setF({ ...f, numeroCheque: e.target.value })} />}
         {f.formaPago === 'Cheque' && <label style={{ fontSize: 12, color: C.gris }}>Fecha del cheque<input type="date" style={{ ...inp, width: '100%' }} value={f.fechaCheque} onChange={e => setF({ ...f, fechaCheque: e.target.value })} /></label>}
+        {f.formaPago === 'Cheque' && !editando && !materializando && <label style={{ fontSize: 12, color: C.gris }}>Cuotas (cheques)
+          <input type="number" min="1" max="60" style={{ ...inp, width: '100%' }} value={cuotas} onChange={e => { setCuotas(e.target.value); setFilasTocadas(false) }} title="Cuántos cheques se entregan: se abre una línea por cada uno" />
+        </label>}
       </div>
+      {nCuotas > 1 && (
+        <div style={{ background: '#F6F8FA', padding: 12, marginTop: 10 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+            <div style={{ fontSize: 12, fontWeight: 700, color: C.gris, textTransform: 'uppercase' }}>Cheques en cuotas · {nCuotas}</div>
+            <button type="button" onClick={() => { setFilas(filasCuotasIniciales(nCuotas, netoForm, f.fechaCheque || f.vencimiento, f.numeroCheque)); setFilasTocadas(false) }}
+              style={{ background: 'none', border: '1px solid #DFE4EA', padding: '4px 10px', cursor: 'pointer', fontSize: 12 }}>Repartir de nuevo</button>
+          </div>
+          <div style={{ fontSize: 12, color: C.gris, margin: '4px 0 8px' }}>Se guardará un gasto por cheque, cada uno con su vencimiento, para que aparezcan uno a uno en Pagos y en el flujo. El monto se reparte en partes iguales y los vencimientos van mes a mes; puedes corregir cualquiera.</div>
+          <div style={{ overflowX: 'auto' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+              <thead><tr style={{ color: C.gris, fontSize: 11, textTransform: 'uppercase' }}><th style={{ textAlign: 'left', padding: 4 }}>Cuota</th><th style={{ textAlign: 'left', padding: 4 }}>Nº de cheque</th><th style={{ textAlign: 'left', padding: 4 }}>Monto neto</th><th style={{ textAlign: 'left', padding: 4 }}>Vencimiento</th></tr></thead>
+              <tbody>
+                {filas.map((c, i) => (
+                  <tr key={i}>
+                    <td style={{ padding: 4, color: C.gris }}>{i + 1}/{nCuotas}</td>
+                    <td style={{ padding: 4 }}><input style={{ ...inp, width: '100%' }} value={c.numeroCheque} onChange={e => { setFilasTocadas(true); setFilas(filas.map((x, j) => j === i ? { ...x, numeroCheque: e.target.value } : x)) }} /></td>
+                    <td style={{ padding: 4 }}><input style={{ ...inp, width: '100%' }} value={c.monto} onChange={e => { setFilasTocadas(true); setFilas(filas.map((x, j) => j === i ? { ...x, monto: e.target.value } : x)) }} /></td>
+                    <td style={{ padding: 4 }}><input type="date" style={{ ...inp, width: '100%' }} value={c.vencimiento} onChange={e => { setFilasTocadas(true); setFilas(filas.map((x, j) => j === i ? { ...x, vencimiento: e.target.value } : x)) }} /></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div style={{ fontSize: 12, marginTop: 6, color: Math.abs(sumaCuotas - netoForm) < 1 ? C.verde : '#D9600A', fontWeight: 600 }}>
+            Suma de cuotas: {clp(sumaCuotas)}{Math.abs(sumaCuotas - netoForm) < 1 ? ' ✓' : ` · difiere del monto neto (${clp(netoForm)}) en ${clp(sumaCuotas - netoForm)}; se guardará lo que diga cada cuota`}
+          </div>
+          {f.frecuencia !== 'Única' && <div style={{ fontSize: 12, color: '#D9600A', marginTop: 4 }}>Con cuotas, la frecuencia «{f.frecuencia}» no se repite: cada cheque ya tiene su mes.</div>}
+        </div>
+      )}
       {num(f.neto) > 0 && f.conIva && <div style={{ fontSize: 12, color: C.gris, marginTop: 6 }}>IVA: {clp(num(f.neto) * 0.19)} · Total: {clp(num(f.neto) * 1.19)}</div>}
       {f.ot && <div style={{ fontSize: 12, color: '#D9600A', background: '#FDECDD', padding: '6px 10px', marginTop: 6 }}>Este gasto se cargará como costo de la {f.ot} además del área.</div>}
       <EditorDistribucion dist={dist} setDist={setDist} plantillas={fin.plantillas} areas={fin.areas} />
