@@ -206,10 +206,14 @@ async function compartirCarpeta(token: string, folderId: string, correos: string
   if (lista.ok) for (const pm of ((await lista.json()).permissions || [])) if (pm.emailAddress) ya.add(String(pm.emailAddress).toLowerCase());
   for (const correo of correos) {
     if (ya.has(correo.toLowerCase())) continue;
-    const r = await fetch(`https://www.googleapis.com/drive/v3/files/${folderId}/permissions?supportsAllDrives=true&sendNotificationEmail=false`, {
+    const compartir = (notificar: boolean) => fetch(`https://www.googleapis.com/drive/v3/files/${folderId}/permissions?supportsAllDrives=true&sendNotificationEmail=${notificar}`, {
       method: "POST", headers: { Authorization: `Bearer ${token}`, "content-type": "application/json" },
       body: JSON.stringify({ role: "reader", type: "user", emailAddress: correo }),
     });
+    let r = await compartir(false);
+    // Un correo que no es cuenta de Google (ej. anavarrete@ingomar.cl, 2026-12-23) solo se puede
+    // compartir si Google le manda su propio aviso: se reintenta con la notificación encendida.
+    if (!r.ok) { const txt = await r.text(); if (/no Google account|sendNotificationEmail/i.test(txt)) r = await compartir(true); else { errores.push(correo + ": " + txt.slice(0, 160)); continue; } }
     if (r.ok) nuevos.push(correo); else errores.push(correo + ": " + (await r.text()).slice(0, 160));
   }
   return { nuevos, errores };
@@ -245,7 +249,7 @@ ${cuerpo}
 // Resend acepta hasta ~40 MB por correo; sobre este tamaño de base64 (≈18 MB de
 // PDF) el protocolo no se adjunta y el correo lleva el enlace directo al archivo.
 const MAX_ADJUNTO_B64 = 24 * 1024 * 1024;
-async function enviarAvisoCliente(a: Aviso, pdfBase64: string, archivo: string, carpetaLink: string | null, cliente: string, nv: string, archivoLink: string | null = null): Promise<{ ok: boolean; error?: string }> {
+async function enviarAvisoCliente(a: Aviso, pdfBase64: string, archivo: string, carpetaLink: string | null, cliente: string, nv: string, archivoLink: string | null = null): Promise<{ ok: boolean; error?: string; aviso?: string }> {
   const apiKey = (Deno.env.get("RESEND_API_KEY") || "").trim();
   // Los protocolos salen desde la casilla de Calidad si está definida (CALIDAD_EMAIL_FROM),
   // y si no, desde la general de avisos. Lo mismo para la copia interna y el reply-to.
@@ -258,11 +262,23 @@ async function enviarAvisoCliente(a: Aviso, pdfBase64: string, archivo: string, 
   const adjuntar = pdfBase64.length <= MAX_ADJUNTO_B64;
   let html = htmlAviso(a, carpetaLink, archivo, cliente, nv);
   if (!adjuntar) html += `<p style="font-size:13px;line-height:1.6;color:#5A636E">El PDF de este protocolo pesa más de lo que admite el correo, por eso no va adjunto: ${archivoLink ? `<a href="${archivoLink}" style="color:#F77716;font-weight:700">ábralo directamente aquí</a>` : "lo encuentra en su carpeta compartida"}.</p>`;
-  const res = await fetch("https://api.resend.com/emails", {
+  const mandar = (remitente: string) => fetch("https://api.resend.com/emails", {
     method: "POST", headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" },
-    body: JSON.stringify({ from, to: a.correos, cc: copia.length ? copia : undefined, reply_to: copia[0] || undefined, subject: asunto, html, attachments: adjuntar ? [{ filename: archivo, content: pdfBase64 }] : undefined }),
+    body: JSON.stringify({ from: remitente, to: a.correos, cc: copia.length ? copia : undefined, reply_to: copia[0] || undefined, subject: asunto, html, attachments: adjuntar ? [{ filename: archivo, content: pdfBase64 }] : undefined }),
   });
-  if (!res.ok) return { ok: false, error: "Resend " + res.status + ": " + (await res.text()).slice(0, 160) };
+  let res = await mandar(from);
+  if (!res.ok) {
+    const txt = await res.text();
+    // Si el remitente de Calidad está mal escrito o su dominio no está verificado en Resend
+    // (2026-12-23: CALIDAD_EMAIL_FROM decía «sereinspa.cpm»), el aviso sale igual desde el remitente general.
+    const general = (Deno.env.get("ALERTAS_EMAIL_FROM") || "").trim();
+    if (res.status === 403 && /not verified/i.test(txt) && general && general !== from) {
+      res = await mandar(general);
+      if (!res.ok) return { ok: false, error: "Resend " + res.status + ": " + (await res.text()).slice(0, 160) };
+      return { ok: true, aviso: "El remitente CALIDAD_EMAIL_FROM no está verificado en Resend (revisa que esté bien escrito); el correo salió desde " + general + "." };
+    }
+    return { ok: false, error: "Resend " + res.status + ": " + txt.slice(0, 160) };
+  }
   return { ok: true };
 }
 
@@ -322,7 +338,7 @@ Deno.serve(async (req) => {
         const comp = await compartirCarpeta(token, folderId, correos).catch(e => ({ nuevos: [] as string[], errores: [String(e?.message || e)] }));
         const a: Aviso = { ...aviso, correos, bienvenida: !!aviso.bienvenida };
         const env = await enviarAvisoCliente(a, pdfBase64, filename, carpetaLink, cliente || "Sin cliente", nvLimpio && nvLimpio !== "—" ? nvLimpio : "", resultado.webViewLink || null).catch(e => ({ ok: false, error: String(e?.message || e) }));
-        avisoOut = { correos, bienvenida: a.bienvenida, carpetaLink, compartidos: comp.nuevos, enviado: env.ok, error: [env.ok ? "" : "Correo: " + env.error, ...comp.errores.map(x => "Compartir: " + x)].filter(Boolean).join(" · ") || null };
+        avisoOut = { correos, bienvenida: a.bienvenida, carpetaLink, compartidos: comp.nuevos, enviado: env.ok, error: [env.ok ? "" : "Correo: " + env.error, (env as any).aviso || "", ...comp.errores.map(x => "Compartir: " + x)].filter(Boolean).join(" · ") || null };
       } else avisoOut = { correos: [], enviado: false, error: "Ningún correo válido para avisar." };
     }
 
