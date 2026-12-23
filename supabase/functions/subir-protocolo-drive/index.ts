@@ -273,9 +273,12 @@ async function enviarAvisoCliente(a: Aviso, pdfBase64: string, archivo: string, 
     // (2026-12-23: CALIDAD_EMAIL_FROM decía «sereinspa.cpm»), el aviso sale igual desde el remitente general.
     const general = (Deno.env.get("ALERTAS_EMAIL_FROM") || "").trim();
     if (res.status === 403 && /not verified/i.test(txt) && general && general !== from) {
-      res = await mandar(general);
+      // Misma casilla general pero firmando como Calidad, para que el cliente no vea «Avance de obra».
+      const direccion = (general.match(/<([^>]+)>/) || [, general])[1].trim();
+      const respaldo = "SEREIN Control de Calidad <" + direccion + ">";
+      res = await mandar(respaldo);
       if (!res.ok) return { ok: false, error: "Resend " + res.status + ": " + (await res.text()).slice(0, 160) };
-      return { ok: true, aviso: "El remitente CALIDAD_EMAIL_FROM no está verificado en Resend (revisa que esté bien escrito); el correo salió desde " + general + "." };
+      return { ok: true, aviso: "Enviado desde " + direccion + " porque el secreto CALIDAD_EMAIL_FROM está mal escrito o sin verificar en Resend (corrígelo en Supabase › Edge Functions › Secrets)." };
     }
     return { ok: false, error: "Resend " + res.status + ": " + txt.slice(0, 160) };
   }
