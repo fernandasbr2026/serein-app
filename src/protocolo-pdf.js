@@ -4,7 +4,7 @@
 // que alguien lo imprima a mano. Reutiliza jsPDF + html-to-image, que ya
 // son dependencias de la app (ver OrganigramaModule.jsx).
 import { jsPDF } from 'jspdf'
-import { toPng } from 'html-to-image'
+import { toJpeg } from 'html-to-image'
 
 // 794px equivale a 210mm (ancho A4) a 96dpi. Se le fija ese ancho al
 // contenedor porque las paginas del protocolo no traen un ancho propio en
@@ -45,7 +45,10 @@ export async function generarPdfProtocoloBlob(fullHtml) {
     const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' })
     let esLaPrimera = true
     for (let i = 0; i < paginas.length; i++) {
-      const dataUrl = await toPng(paginas[i], { pixelRatio: 2, backgroundColor: '#ffffff' })
+      // JPEG en vez de PNG: un protocolo de 2 hojas pesaba 11 MB en PNG (los
+      // visores lo mostraban en blanco mientras lo dibujaban y el correo
+      // rozaba el tope de adjunto); en JPEG al 90 % pesa una fraccion.
+      const dataUrl = await toJpeg(paginas[i], { pixelRatio: 2, quality: 0.9, backgroundColor: '#ffffff' })
       const img = await cargarImagen(dataUrl)
       const altoMm = 210 * (img.naturalHeight / img.naturalWidth)
       // Cada .page de la plantilla equivale a una hoja A4 al imprimirla de
@@ -63,13 +66,21 @@ export async function generarPdfProtocoloBlob(fullHtml) {
       // impresion real, pero aplicado a la imagen recortada (reportado:
       // un bloque de evidencia quedaba partido a la mitad entre 2 hojas).
       const bloques = medirBloquesIndivisibles(paginas[i], altoMm)
-      const cortes = calcularCortes(altoMm, bloques)
+      // La .page suele medir unos milimetros mas que una hoja A4 (el
+      // padding de abajo reservado para el pie mas el min-height de la
+      // plantilla): ese sobrante de 2-10 mm en blanco generaba una hoja
+      // vacia al final del PDF (reportado por Fernanda el 2026-12-23).
+      // Se recorta la pagina al fondo real del contenido (+ margen) y se
+      // descartan las colas que solo tienen blanco.
+      const altoUtil = Math.min(altoMm, medirFondoContenido(paginas[i]) + 15)
+      const cortes = calcularCortes(altoUtil, bloques).filter(c => c.fin - c.inicio > 8 || c.inicio === 0)
       cortes.forEach(({ inicio, fin }) => {
         if (!esLaPrimera) pdf.addPage()
         esLaPrimera = false
         const alto = fin - inicio
-        const dataUrlCorte = cortes.length === 1 ? dataUrl : recortarImagen(img, (inicio / altoMm) * img.naturalHeight, (alto / altoMm) * img.naturalHeight)
-        pdf.addImage(dataUrlCorte, 'PNG', 0, 0, 210, alto)
+        const entera = cortes.length === 1 && Math.abs(fin - altoMm) < 0.01
+        const dataUrlCorte = entera ? dataUrl : recortarImagen(img, (inicio / altoMm) * img.naturalHeight, (alto / altoMm) * img.naturalHeight)
+        pdf.addImage(dataUrlCorte, 'JPEG', 0, 0, 210, alto)
       })
     }
     return pdf.output('blob')
@@ -84,6 +95,20 @@ export async function generarPdfProtocoloBlob(fullHtml) {
 // devuelve px CSS (no depende del pixelRatio de la captura), y el
 // contenedor siempre mide 794px = 210mm de ancho, asi que la conversion a
 // mm es directa: mm = px * (210/794).
+// Fondo real del contenido de la pagina (en mm desde su borde superior):
+// el borde inferior mas bajo de cualquier elemento visible, sin contar el
+// padding vacio de la propia .page.
+function medirFondoContenido(pagina) {
+  const PX_A_MM = 210 / 794
+  const base = pagina.getBoundingClientRect()
+  let fondo = 0
+  pagina.querySelectorAll('*').forEach(el => {
+    const r = el.getBoundingClientRect()
+    if (r.height > 0 && r.width > 0) fondo = Math.max(fondo, r.bottom - base.top)
+  })
+  return fondo * PX_A_MM
+}
+
 function medirBloquesIndivisibles(pagina, altoMm) {
   const PX_A_MM = 210 / 794
   const base = pagina.getBoundingClientRect()
@@ -135,7 +160,7 @@ function recortarImagen(img, srcY, srcH) {
   canvas.height = h
   const ctx = canvas.getContext('2d')
   ctx.drawImage(img, 0, y, img.naturalWidth, h, 0, 0, img.naturalWidth, h)
-  return canvas.toDataURL('image/png')
+  return canvas.toDataURL('image/jpeg', 0.9)
 }
 
 export function blobToBase64(blob) {

@@ -3308,11 +3308,12 @@ function ProtoHead({ p, upd, onDel, titulo, equipos, col, onTgl }) {
       const partesNombre = [p.codigo || 'Protocolo', p.cliente || 'Sin cliente']
       if (p.oc && p.oc !== '—') partesNombre.push('OC ' + p.oc)
       if (p.nv && p.nv !== '—') partesNombre.push('NV ' + p.nv)
+      else if (p.ot && p.ot !== '—') partesNombre.push(String(p.ot).startsWith('OT') ? p.ot : 'OT ' + p.ot)
       const filename = partesNombre.join(' - ') + '.pdf'
       // Aviso al cliente: correos de la OT (encargado + calidad), bienvenida la primera vez.
       const otAv = avisos && avisos.ot
       const aviso = avisaCliente(otAv) ? { correos: correosAvisoDe(otAv), bienvenida: !bienvenidaDelCliente(otAv, avisos.otsAll), ot: otAv.numero || '', protocolo: (p.codigo || '') + ' - ' + titulo, tipo: p.tipo, oc: p.oc && p.oc !== '—' ? p.oc : '', encargado: otAv.nombreEncargo || '' } : null
-      const { data, error } = await conLimiteTiempo(supabase.functions.invoke('subir-protocolo-drive', { body: { pdfBase64, filename, cliente: p.cliente || 'Sin cliente', nv: p.nv || null, aviso } }), aviso ? 60000 : 30000, 'La subida a Drive no respondió a tiempo. Revisa tu conexión e intenta de nuevo.')
+      const { data, error } = await conLimiteTiempo(supabase.functions.invoke('subir-protocolo-drive', { body: { pdfBase64, filename, cliente: p.cliente || 'Sin cliente', nv: p.nv || null, ot: p.ot || (avisos && avisos.ot && avisos.ot.numero) || null, aviso } }), aviso ? 60000 : 30000, 'La subida a Drive no respondió a tiempo. Revisa tu conexión e intenta de nuevo.')
       if (error) throw error
       if (!data || !data.ok) throw new Error((data && data.error) || 'No se pudo subir a Drive.')
       const av = data.aviso || null
@@ -3673,7 +3674,7 @@ export function AvisosClienteBox({ ot, onUpdate, otsAll = [] }) {
       <div><div style={{ fontSize: 11, color: '#9AA3AD', marginBottom: 2 }}>Correo fijo de calidad del cliente (opcional)</div><input style={ip} placeholder="calidad@cliente.cl" value={ot.correoCalidad || ''} onChange={e => onUpdate(ot.id, { correoCalidad: e.target.value })} /></div>
     </div>
     <div style={{ fontSize: 11.5, color: '#5A636E', marginTop: 8, lineHeight: 1.6 }}>
-      {on && correos.length ? <>Al pulsar <b>Cerrar y subir a Drive</b> el PDF se sube, la carpeta de la NV se comparte como <b>lectura</b> con {correos.join(' y ')} y se les envía el protocolo adjunto{bienvenida ? <> (este cliente ya recibió la bienvenida el {fechaCorta(bienvenida)}; ahora solo se avisa cada protocolo nuevo).</> : <> — como es la primera vez para este cliente, va con el <b>correo de bienvenida</b> que presenta el acceso a sus protocolos.</>}</> : correos.length ? 'Los avisos están apagados: el PDF solo se sube a Drive.' : 'Escribe el correo del cliente para que reciba sus protocolos automáticamente.'}
+      {on && correos.length ? <>Al pulsar <b>Cerrar y subir a Drive</b> el PDF se sube, la carpeta del trabajo (NV o, si no tiene, OT) se comparte como <b>lectura</b> con {correos.join(' y ')} y se les envía el protocolo adjunto{bienvenida ? <> (este cliente ya recibió la bienvenida el {fechaCorta(bienvenida)}; ahora solo se avisa cada protocolo nuevo).</> : <> — como es la primera vez para este cliente, va con el <b>correo de bienvenida</b> que presenta el acceso a sus protocolos.</>}</> : correos.length ? 'Los avisos están apagados: el PDF solo se sube a Drive.' : 'Escribe el correo del cliente para que reciba sus protocolos automáticamente.'}
       {av.carpetaLink && <> · <a href={av.carpetaLink} target="_blank" rel="noreferrer" style={{ color: C.teal, fontWeight: 600 }}>Carpeta compartida</a></>}
       {' '}· Siempre con copia a backoffice.
     </div>
